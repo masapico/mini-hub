@@ -566,10 +566,15 @@ func TestThreadPanelUsesCompactSummaryAndSharedCandidateStyle(t *testing.T) {
 		`.thread-summary-bar {`,
 		`#threadRoot {`,
 		`.thread-root-label {`,
+		`min(var(--thread-width), max(340px, calc(100vw - 248px - 280px)))`,
 	} {
 		if !strings.Contains(stylesheet, expected) {
 			t.Fatalf("thread panel stylesheet does not contain %q", expected)
 		}
+	}
+	chatStylesheet := request(t, handler, "/css/chat.css").Body.String()
+	if !strings.Contains(chatStylesheet, `min(var(--canvas-width), max(320px, calc(100vw - 248px - 280px)))`) {
+		t.Fatal("AI canvas column is not clamped to the available window width")
 	}
 	if strings.Contains(stylesheet, `.thread-mention-option[aria-selected="true"]`) {
 		t.Fatal("thread mention candidate still has a selected-state style")

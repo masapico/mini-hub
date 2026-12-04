@@ -957,7 +957,7 @@
   --canvas-default-width: 440px;
   --canvas-width: var(--canvas-default-width);
 }
-.app.canvas-open { grid-template-columns: 248px minmax(280px, 1fr) var(--canvas-width); }
+.app.canvas-open { grid-template-columns: 248px minmax(280px, 1fr) min(var(--canvas-width), max(320px, calc(100vw - 248px - 280px))); }
 .ai-canvas-panel { grid-column: 3; grid-row: 1; }
 .ai-canvas-messages { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; background: var(--bg, #f8fafc); }
 .ai-canvas-msg { display: flex; flex-direction: column; align-items: stretch; font-size: var(--fs-md); line-height: 1.65; word-break: break-word; transition: box-shadow .15s ease; }

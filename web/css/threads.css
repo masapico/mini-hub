@@ -6,7 +6,9 @@
 .thread-panel { position:relative; min-width:0; min-height:0; display:flex; flex-direction:column; background:#fff; border-left:1px solid var(--line); grid-column:3; grid-row:1; }
 #threadPanel { border-top:3px solid var(--color-key-900, #002b80); }
 #aiCanvasPanel { border-top:3px solid #7c3aed; }
-.app.thread-open { grid-template-columns:248px minmax(280px,1fr) var(--thread-width); }
+/* Clamp the saved width to the space left after the sidebar and main column, so the
+   panel (close and send buttons) never overflows when the window is narrowed later. */
+.app.thread-open { grid-template-columns:248px minmax(280px,1fr) min(var(--thread-width), max(340px, calc(100vw - 248px - 280px))); }
 .thread-resizer { position:absolute; left:-4px; top:0; bottom:0; width:8px; cursor:col-resize; z-index:10; user-select:none; transition:background-color .15s ease; }
 .thread-resizer:hover, .thread-resizer.is-resizing { background:var(--focus, #2563eb); opacity:.7; }
 body.thread-col-resizing { cursor:col-resize !important; user-select:none !important; }
@@ -16,7 +18,8 @@ body.thread-col-resizing { cursor:col-resize !important; user-select:none !impor
 .ai-canvas-header { background:linear-gradient(to right, #f5f3ff, #faf5ff); border-bottom:1px solid #e9d5ff; }
 .ai-canvas-header #aiCanvasTitle svg { color:#7c3aed; }
 .ai-canvas-badge { background:#ede9fe; color:#6d28d9; border:1px solid #ddd6fe; font-size: var(--fs-xs); font-weight:600; padding:2px 7px; border-radius:999px; }
-.thread-header-actions { display:flex; align-items:center; gap:8px; }
+.thread-header > :first-child { min-width:0; }
+.thread-header-actions { display:flex; flex:none; align-items:center; gap:8px; }
 .thread-expand-button { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border-radius:6px; color:var(--muted); border:none; background:transparent; }
 .thread-expand-button:hover { color:var(--ink); background:var(--surface-hover); }
 .thread-expand-button svg { width:16px; height:16px; }

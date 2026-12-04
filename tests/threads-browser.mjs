@@ -97,6 +97,19 @@ try{
  assert.equal(await run('S.channel.id'),'general');
  await run("document.querySelector('#threadInput').value='';document.querySelector('#threadInput').dispatchEvent(new Event('input'))");
  await send('Page.captureScreenshot',{format:'png'}).then(r=>fs.writeFileSync(path.join(temp,'desktop.png'),Buffer.from(r.result.data,'base64')));
+ // A wide panel saved at 1440px must stay inside the window after narrowing it, and regain its width afterwards.
+ await run("$('threadExpandBtn').click()");await pause(100);
+ const widePanel=await run("Math.round($('threadPanel').getBoundingClientRect().width)");
+ assert.ok(widePanel>600,'expand did not widen the thread panel');
+ const insideWindow="['threadPanel','threadClose','threadSend'].every(id=>{const r=$(id).getBoundingClientRect();return r.width>0&&r.right<=window.innerWidth+0.5})";
+ for(const width of [1100,1051]){
+  await send('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:false});await pause(150);
+  assert.equal(await run(insideWindow),true,`thread panel overflows at ${width}px`);
+ }
+ await send('Page.captureScreenshot',{format:'png'}).then(r=>fs.writeFileSync(path.join(temp,'desktop-narrowed.png'),Buffer.from(r.result.data,'base64')));
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await pause(150);
+ assert.equal(await run("Math.round($('threadPanel').getBoundingClientRect().width)"),widePanel,'thread panel did not regain its saved width');
+ await run("$('threadExpandBtn').click()");await pause(100);
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
  await pause(250);
  assert.equal(await run("Math.round(document.querySelector('#threadPanel').getBoundingClientRect().width)"),390);
