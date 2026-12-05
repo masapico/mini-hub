@@ -225,4 +225,4 @@ Webhookごとに1秒あたり5リクエスト、1分あたり60リクエスト�
 | `GET`／`POST` | `/oidc/end_session` | RP-Initiated Logout（`id_token_hint` 必須） |
 | `GET` | `/oidc/login?authRequestID={id}` | ログイン画面との接続（ブラウザ専用。RPが直接呼ぶものではない） |
 
-スコープは `openid`、`profile`、`email`、`groups` です。クレームと動作の詳細は[設計仕様](../DESIGN.md#27-認証モードとopenid-provider)を参照してください。エラーは仕様どおりRPの `redirect_uri` へ返します（`login_required`、`access_denied` など）。登録されていない `redirect_uri` の場合は転送せず、minihubのエラー画面を表示します。
+スコープは `openid`、`profile`、`email`、`groups` です。クレームと動作の詳細は[設計仕様](../DESIGN.md#27-認証モードとopenid-provider)を参照してください。エラーは仕様どおりRPの `redirect_uri` へ返します（`login_required`、`access_denied` など）。登録されていない `redirect_uri` の場合は転送せず、minihubのエラー画面を表示します。業務アプリ側の実装手順は[OpenID Connect 連携アプリ実装ガイド](oidc-rp-guide.md)を参照してください。

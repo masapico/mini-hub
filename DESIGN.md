@@ -8,7 +8,7 @@ AIメンションはOpenAI互換の非ストリーミングChat Completions API�
 
 AI投稿は通常のStorage経由で連番・スレッドを保存し、任意の`ai`メタデータで投稿者を識別します。SQLiteはスキーマv6で`ai_accounts`テーブルおよび`ai_account_groups`ビューを追加（v5で`attachments`列、v4で`ai`列を追加）し、既存DBをトランザクションで更新します。旧バイナリへの復帰には更新前バックアップを使用します。`ai_`はAI投稿者用の予約接頭辞で、AIは認証・参加ユーザーとして登録しません。
 
-認証は既定でminihub内のローカル認証です。`auth.mode` を `provider` にすると、minihub自身がOpenID Connectプロバイダー（OP）になり、同じホストの業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーでログインします。詳細は[認証モードとOpenID Provider](#27-認証モードとopenid-provider)を参照してください。
+認証は既定でminihub内のローカル認証です。`auth.mode` を `provider` にすると、minihub自身がOpenID Connectプロバイダー（OP）になり、同じサイトの業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーでログインします。詳細は[認証モードとOpenID Provider](#27-認証モードとopenid-provider)を参照してください。
 
 外部システム連携としてIncoming Webhookを提供します。Slack互換形式（`{"text": "..."}`, `{"attachments": [...]}`）およびプレーンテキストを受け付け、URL埋め込みまたはヘッダーによるトークン認証、特定スレッドへの返信指定、過負荷防止レート制限（1秒5件・1分60件）を備え、SQLiteスキーマv8の`webhooks`テーブルで管理します。
 
@@ -51,7 +51,7 @@ AI投稿は通常のStorage経由で連番・スレッドを保存し、任意�
 - 個人専用の推敲・相談スペース（AIキャンバス）
 - 投稿の取り消し・復元、チャンネルのアーカイブ・復元
 - 無停止（ホット）バックアップと保存期間による投稿の物理削除
-- OpenID Connectプロバイダー（同じホストの業務アプリへのシングルサインオン、「アプリ」メニュー）
+- OpenID Connectプロバイダー（同じサイトの業務アプリへのシングルサインオン、「アプリ」メニュー）
 - 別ページの管理画面（`/admin`）と管理操作の監査ログ
 
 ### 対象外
@@ -59,7 +59,7 @@ AI投稿は通常のStorage経由で連番・スレッドを保存し、任意�
 - 一般ユーザー間のファイル／画像添付（AIメンション時のみインメモリで限定許可）、音声／ビデオ通話
 - 外部への汎用送信（Outgoing Webhook）や、複数ノードのアクティブ／アクティブ構成、クラスタリング等の複雑なサーバー間連携
 - 大量の履歴を対象とする全文検索
-- OpenID Connectのリフレッシュトークン、同意画面、動的クライアント登録、暗黙フロー、公開クライアント、別ホストのクライアント
+- OpenID Connectのリフレッシュトークン、同意画面、動的クライアント登録、暗黙フロー、公開クライアント、別サイトのクライアント
 
 返信は専用スレッドで表示し、本文はスレッドを開いたときに取得します。詳細は [専用スレッド返信](#23-専用スレッド返信) を参照してください。
 
@@ -121,7 +121,7 @@ HTTP受付開始前にStorageの `DeleteExpiredSessions` で起動時刻以下�
   "version": 1,
   "id": "u0012",
   "name": "山田太郎",
-  "email": "yamada@example.lg.jp",
+  "email": "yamada@example.co.jp",
   "groups": ["sales", "tokyo"],
   "role": "user",
   "enabled": true
@@ -612,7 +612,13 @@ RP-Initiated Logout（`/oidc/end_session`）は `id_token_hint` を必須とし�
 
 ### 27.5 Cookieと配置の前提
 
-minihubのセッションCookieは `SameSite=Strict`、Pathはベースパスです。同じホストのRP（例: `/hrns`）から `/hub/oidc/authorize` へのトップレベル遷移は同一サイトなのでCookieが送られます。RPを別のサイトに置く構成は対象外です。`issuer` のパスは `server.basePath` と一致させ、httpsとします（開発用にループバックのhttpだけ許可します）。
+minihubのセッションCookieは `SameSite=Strict`、Pathはベースパスです。RPはminihubと同じサイト（スキームがどちらもhttpsで、登録可能ドメインが同じ）に置きます。ホスト名は問いません。同じホストのパス違い（`https://portal.intra.example.co.jp/hrns`）も、同じ登録可能ドメインのサブドメイン（minihub `https://hub.intra.example.co.jp`、RP `https://hrns.intra.example.co.jp`）も、RPから `/oidc/authorize` や `/oidc/end_session` へのトップレベル遷移は同一サイトなのでCookieが送られます。クライアント設定の検証はRPのホストを制限しません。
+
+RPを別のサイトに置く構成は対象外です。Cookieが送られないため、ログイン済みでもログイン画面が出る、`prompt=none` が常に `login_required` になる、`end_session` がminihubのセッションを終了できない、という形でシングルサインオンが働きません。対応するにはCookieを `SameSite=Lax` にする必要があり、チャット画面を含むminihub全体のCookieの扱いが変わるため、ここでは採りません。
+
+同じホストのパス違いでは、RPとminihubが同じオリジンになり、RP側のXSSがminihubのAPIを利用者の権限で呼べます。サブドメインで分けるとオリジンが分かれるため、新しいRPはサブドメインへの配置を推奨します。
+
+`issuer` のパスは `server.basePath` と一致させ、httpsとします（開発用にループバックのhttpだけ許可します）。
 
 ### 27.6 署名鍵
 

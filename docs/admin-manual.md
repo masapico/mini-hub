@@ -359,11 +359,11 @@ WebhookメッセージはSlack互換ペイロード（`{"text": "...", "attachme
 
 ## 業務アプリのログイン連携（OpenID Connect）
 
-minihubをOpenID Connectプロバイダー（OP）にすると、同じホストに置いた業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーIDとパスワードでログインできます。minihubにログイン済みなら、業務アプリを開いてもパスワードを再入力しません。
+minihubをOpenID Connectプロバイダー（OP）にすると、同じサイトに置いた業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーIDとパスワードでログインできます。minihubにログイン済みなら、業務アプリを開いてもパスワードを再入力しません。
 
 ### 前提
 
-- minihubと業務アプリを同じホスト名で公開します（例: `https://portal.example.lg.jp/hub` と `https://portal.example.lg.jp/hrns`）。別のホスト名に置いた業務アプリには対応しません。
+- minihubと業務アプリを同じサイトで公開します。同じサイトとは、どちらもhttpsで、登録可能ドメイン（例: `portal.intra.example.co.jp` なら `example.co.jp`）が同じことです。同じホストのパス違い（`https://portal.intra.example.co.jp/hub` と `https://portal.intra.example.co.jp/hrns`）でも、サブドメイン（`https://hub.intra.example.co.jp` と `https://hrns.intra.example.co.jp`）でもかまいません。新しく置く業務アプリはサブドメインを推奨します。登録可能ドメインが異なる別のサイトに置いた業務アプリには対応しません。
 - `issuer` はminihubの公開URLで、パスは `server.basePath` と同じにします。httpsが必要です（開発用に `127.0.0.1`／`localhost` のhttpは使えます）。
 
 ### 手順
@@ -380,14 +380,14 @@ minihubをOpenID Connectプロバイダー（OP）にすると、同じホスト
    "auth": {
      "mode": "provider",
      "provider": {
-       "issuer": "https://portal.example.lg.jp/hub",
+       "issuer": "https://portal.intra.example.co.jp/hub",
        "idTokenTTL": "5m",
        "clients": [{
          "id": "hrns",
          "name": "duckhrns",
          "secretHash": "$2a$10$...",
-         "redirectUris": ["https://portal.example.lg.jp/hrns/auth/callback"],
-         "postLogoutRedirectUris": ["https://portal.example.lg.jp/hrns/"],
+         "redirectUris": ["https://portal.intra.example.co.jp/hrns/auth/callback"],
+         "postLogoutRedirectUris": ["https://portal.intra.example.co.jp/hrns/"],
          "launchUrl": "/hrns/",
          "description": "SOP に沿った業務データ処理",
          "allowedGroups": ["shuno", "hrns-admin"]
@@ -420,6 +420,8 @@ minihubをOpenID Connectプロバイダー（OP）にすると、同じホスト
    | スコープ | `openid profile groups`（メールアドレスも使う場合は `email` を追加） |
    | PKCE | `S256`（必須） |
    | 利用者の識別 | `sub`（minihubのユーザーID）。`email` は持たない利用者がいるため、識別に使わない |
+
+   業務アプリの開発者には[OpenID Connect 連携アプリ実装ガイド](oidc-rp-guide.md)を渡してください。
 
 5. 管理画面の「連携アプリ」で、登録内容（シークレットを除く）を確認します。
 

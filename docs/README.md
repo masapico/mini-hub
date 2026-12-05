@@ -9,6 +9,7 @@
 | [データモデル](data-model.md) | 論理ER図、SQLite（スキーマv8）の保存構造 |
 | [処理フロー](workflows.md) | 投稿・既読、Incoming Webhook受信、AIメンション、再接続、管理、投票・予定 |
 | [AI連携](ai.md) | AIアカウント、送信する履歴、添付ファイル処理、外部APIのHTTP契約 |
+| [OpenID Connect 連携アプリ実装ガイド](oidc-rp-guide.md) | minihubでログインする業務アプリ（RP）の実装手順、クレーム、ログアウト、エラー処理 |
 | [SQLite保存方式](sqlite.md) | SQLite保存方式、エラー時の復旧、無停止バックアップ |
 | [投稿の物理削除](retention-proposal.md) | 削除範囲、停止中の実行手順、復旧 |
 | [通信負荷の見積もり](network-load.md) | 500同時接続時の概算、配信・HTTP取得の負荷、導入前の実測 |
