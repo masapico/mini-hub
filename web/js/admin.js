@@ -143,6 +143,17 @@ async function selectManagedGroup(groupID) {
 }
 
 const userStatus = (user) => !user.enabled ? "無効" : user.role === "admin" ? "管理者" : "一般";
+const groupName = (id) => S.groups?.get(id) || id;
+// Role members carry via: "direct" and/or the assigned groups they belong to.
+// Organization group members have no via and are always direct.
+const directMember = (user) => !user.via || user.via.includes("direct");
+const viaGroups = (via) => (via || []).filter((id) => id !== "direct");
+function memberNote(user) {
+    const groups = viaGroups(user.via);
+    if (!groups.length) return userStatus(user);
+    const through = `${groups.map((id) => `「${groupName(id)}」`).join("")}経由`;
+    return `${userStatus(user)} · ${directMember(user) ? `個別付与・${through}` : through}`;
+}
 
 function renderUserChecks(hostID, users, query, kind) {
     const host = $(hostID), normalized = query.trim().toLocaleLowerCase("ja-JP");
@@ -157,11 +168,15 @@ function renderUserChecks(hostID, users, query, kind) {
         const input = label.querySelector("input");
         input.value = user.id;
         input.dataset.kind = kind;
+        // A member who holds a role only through a group is removed by
+        // unassigning the group, not here.
+        input.disabled = kind === "member" && !directMember(user);
+        if (input.disabled) input.title = "グループ経由のため、割り当てグループから解除してください";
         input.onchange = () => {
             if (kind === "member") $("removeGroupMembers").disabled = !selectedUserIDs("member").length;
         };
         label.querySelector("span").textContent = `${user.name} (@${user.id})`;
-        label.querySelector("small").textContent = userStatus(user);
+        label.querySelector("small").textContent = memberNote(user);
         host.append(label);
     }
     if (!filtered.length) {
@@ -183,13 +198,16 @@ S.managedChannelDetail = null;
 
 function renderGroupMembers() {
     const members = S.groupDetail?.members || [];
-    $("groupMemberCount").textContent = `${members.length} 名`;
+    const direct = members.filter(directMember).length;
+    $("groupMemberCount").textContent = direct === members.length
+        ? `${members.length} 名`
+        : `${members.length} 名（個別付与 ${direct} 名）`;
     renderUserChecks("groupMembers", members, $("groupMemberSearch").value, "member");
     $("removeGroupMembers").disabled = true;
 }
 
 function renderGroupCandidates() {
-    const memberIDs = new Set((S.groupDetail?.members || []).map((user) => user.id));
+    const memberIDs = new Set((S.groupDetail?.members || []).filter(directMember).map((user) => user.id));
     renderUserChecks("groupCandidates", (S.managedUsers || []).filter((user) =>
         !memberIDs.has(user.id)), $("groupCandidateSearch").value, "candidate");
 }
@@ -203,7 +221,12 @@ function renderGroupDetail() {
     const role = (detail.kind || "") === "role";
     $("groupChannelsSection").classList.toggle("hidden", role);
     $("groupAppsSection").classList.toggle("hidden", !role);
-    if (role) renderGroupApps(detail.id);
+    $("roleGroupsSection").classList.toggle("hidden", !role);
+    $("groupRolesSection").classList.toggle("hidden", role);
+    if (role) {
+        renderGroupApps(detail.id);
+        renderRoleGroups();
+    } else renderGroupRoles();
     renderGroupMembers();
     renderGroupCandidates();
     const channels = $("groupChannels");
@@ -248,6 +271,125 @@ async function renderGroupApps(groupID) {
         empty.textContent = "このロールでログインを許可している連携アプリはありません";
         host.append(empty);
     }
+}
+
+const emptyRow = (host, text) => {
+    const empty = document.createElement("div");
+    empty.className = "group-list-empty";
+    empty.textContent = text;
+    host.append(empty);
+};
+
+// renderRoleGroups lists the organization groups assigned to the selected
+// role and offers the remaining organization groups for assignment.
+function renderRoleGroups() {
+    const assigned = S.groupDetail?.assignedGroups || [];
+    const host = $("roleGroups");
+    host.replaceChildren();
+    for (const group of assigned) {
+        const label = document.createElement("label");
+        label.className = "group-check-row";
+        label.innerHTML = '<input class="form-check-input" type="checkbox"><span></span><small></small>';
+        const input = label.querySelector("input");
+        input.value = group.id;
+        input.dataset.kind = "role-group";
+        input.onchange = () => { $("removeRoleGroups").disabled = !selectedUserIDs("role-group").length; };
+        label.querySelector("span").textContent = group.name;
+        label.querySelector("small").textContent = `${group.id} · ${groupMemberCount(group.id)} 名`;
+        host.append(label);
+    }
+    if (!assigned.length) emptyRow(host, "割り当てられたグループはありません");
+    $("removeRoleGroups").disabled = true;
+    const assignedIDs = new Set(assigned.map((group) => group.id));
+    const select = $("roleGroupCandidate");
+    select.replaceChildren();
+    const candidates = S.groupItems.filter((group) => !(group.kind || "") && !assignedIDs.has(group.id));
+    for (const group of candidates) select.add(new Option(`${group.name} (${group.id})`, group.id));
+    if (!candidates.length) select.add(new Option("割り当てられるグループはありません", ""));
+    select.disabled = $("addRoleGroup").disabled = !candidates.length;
+}
+
+// renderGroupRoles lists the roles an organization group is assigned to.
+function renderGroupRoles() {
+    const host = $("groupRoles");
+    host.replaceChildren();
+    for (const role of S.groupDetail?.roles || []) {
+        const row = document.createElement("div");
+        row.className = "group-channel-row";
+        row.innerHTML = '<a></a><small></small>';
+        const link = row.querySelector("a");
+        link.href = `#roles/${encodeURIComponent(role.id)}`;
+        link.textContent = role.name;
+        row.querySelector("small").textContent = role.id;
+        host.append(row);
+    }
+    if (!host.children.length) emptyRow(host, "このグループに割り当てられたアプリ権限はありません");
+}
+
+async function changeRoleGroups(add, remove) {
+    S.groupDetail = await api(`/api/groups/${encodeURIComponent(S.selectedGroupID)}/groups`, {
+        method: "PATCH", body: JSON.stringify({ add, remove }),
+    });
+    await refreshAfterGroupChange();
+    renderGroupDetail();
+    renderGroupList();
+}
+$("addRoleGroup").onclick = async () => {
+    const id = $("roleGroupCandidate").value;
+    if (!id) return;
+    try {
+        await changeRoleGroups([id], []);
+        note(`グループ「${groupName(id)}」をロールに割り当てました`);
+    } catch (error) { note(error.message, true); }
+};
+$("removeRoleGroups").onclick = async () => {
+    const remove = selectedUserIDs("role-group");
+    if (!remove.length) return;
+    if (!window.confirm(`${remove.length} 件のグループの割り当てを解除します。\n\n個別に付与されていない所属ユーザーは、このロールを失います。`)) return;
+    try {
+        await changeRoleGroups([], remove);
+        note(`${remove.length} 件のグループの割り当てを解除しました`);
+    } catch (error) { note(error.message, true); }
+};
+
+// renderUserAccess shows, read-only, a user's organization groups, the roles
+// held directly or through a group, and the apps the user may sign in to.
+async function renderUserAccess(userID) {
+    const host = $("userAccessBody");
+    host.replaceChildren();
+    host.textContent = "読み込み中…";
+    let access;
+    try {
+        access = await api(`/api/users/${encodeURIComponent(userID)}/access`);
+    } catch (error) {
+        if ($("editid").value === userID) host.textContent = `読み込めませんでした: ${error.message}`;
+        return;
+    }
+    if ($("editid").value !== userID) return;
+    host.replaceChildren();
+    const roleNames = new Map(access.roles.map((role) => [role.id, role.name]));
+    const block = (title, items, emptyText) => {
+        const heading = document.createElement("h5");
+        heading.textContent = title;
+        const list = document.createElement("div");
+        list.className = "group-channel-list";
+        for (const [name, detail] of items) {
+            const row = document.createElement("div");
+            row.className = "group-channel-row";
+            row.innerHTML = "<span></span><small></small>";
+            row.querySelector("span").textContent = name;
+            row.querySelector("small").textContent = detail;
+            list.append(row);
+        }
+        if (!items.length) emptyRow(list, emptyText);
+        host.append(heading, list);
+    };
+    block("所属グループ", access.groups.map((group) => [group.name, group.id]), "所属グループはありません");
+    block("アプリ権限", access.roles.map((role) => [role.name, role.via.map((via) =>
+        via === "direct" ? "個別付与" : `「${groupName(via)}」経由`).join("・")]), "アプリ権限はありません");
+    block("ログインできる連携アプリ", access.apps.map((app) => [app.name, app.everyone
+        ? "全員に許可"
+        : (app.via || []).map((id) => `「${roleNames.get(id) || groupName(id)}」で許可`).join("・")]), "ログインできる連携アプリはありません");
 }
 
 async function refreshAfterGroupChange() {
@@ -637,6 +779,7 @@ function editUser(u, row) {
     S.editingUserGroups = [...(u.groups || [])];
     renderUserGroups(u.groups);
     $("editenabled").checked = u.enabled;
+    renderUserAccess(u.id);
     $("one").classList.add("hidden");
     $("bulk").classList.add("hidden");
     $("editUser").classList.remove("hidden");

@@ -442,6 +442,42 @@ func TestAllowedGroupsLimitSignInAndApps(t *testing.T) {
 	}
 }
 
+func TestRoleAssignedToGroupAllowsSignInAndAddsClaim(t *testing.T) {
+	h := newHarness(t, func(p *config.OIDCProvider) { p.Clients[0].AllowedGroups = []string{"app-hrns"} })
+	ctx := context.Background()
+	for _, g := range []domain.Group{
+		{Version: domain.Version, ID: "org-shimin", Name: "市民課"},
+		{Version: domain.Version, ID: "app-hrns", Name: "HRNS", Kind: domain.GroupRole, Groups: []string{"org-shimin"}},
+	} {
+		if err := h.store.SaveGroup(ctx, &g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// bob holds app-hrns only through org-shimin.
+	status, body := h.exchange(h.code("bob"), verifier, clientSecret)
+	if status != http.StatusOK {
+		t.Fatalf("bob status=%d body=%v", status, body)
+	}
+	claims := h.verify(body["id_token"].(string))
+	if groups, _ := claims.Claims["groups"].([]any); len(groups) != 2 || groups[0] != "org-shimin" || groups[1] != "app-hrns" {
+		t.Fatalf("groups=%v", claims.Claims["groups"])
+	}
+	if u := h.authorize(h.newBrowser(), "alice", h.authorizeParams()); u.Query().Get("error") != "access_denied" {
+		t.Fatalf("alice redirect=%s", u)
+	}
+	role, err := h.store.GetGroup(ctx, "app-hrns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role.Groups = nil
+	if err := h.store.SaveGroup(ctx, role); err != nil {
+		t.Fatal(err)
+	}
+	if u := h.authorize(h.newBrowser(), "bob", h.authorizeParams()); u.Query().Get("error") != "access_denied" {
+		t.Fatalf("bob after unassignment redirect=%s", u)
+	}
+}
+
 func TestDisabledUserAndChangedPasswordNeedLogin(t *testing.T) {
 	h := newHarness(t, nil)
 	h.signIn(h.browser, "alice")

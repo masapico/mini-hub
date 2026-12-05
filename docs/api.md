@@ -115,7 +115,21 @@ rm -f "$cookie_jar"
 
 グループの作成と変更は任意の `kind` を受け付けます。省略または `""` は所属グループ、`"role"` は役割グループ（管理画面の「アプリ権限」のロール）です。役割グループはチャンネルの参加グループに指定できず（`400`）、`@group:` メンションの宛先にもなりません。チャンネルに割り当て中のグループを `"role"` に変更することはできません。
 
-`GET /api/me` は、OpenID Provider が有効なとき、ログインユーザーが使える連携アプリを `apps` に返します。対象は `launchUrl` を持ち、`allowedGroups` を満たすクライアントです。0件のときは `apps` を省略します。
+役割グループには所属グループを割り当てられます（`PATCH /api/groups/{id}/groups`、管理者のみ、本文 `{"add":["sales"],"remove":[]}`）。割り当てた所属グループのメンバーは、個別に追加しなくてもその役割を持ちます。役割グループ以外への割り当て、役割グループや存在しないグループの割り当ては `400` です。所属グループに割り当て中のグループを `"role"` に、割り当てを持つ役割グループを `""` に変更することもできません（`400`）。
+
+`GET /api/groups/{id}` の応答には、役割グループなら `groups`（割り当てたグループのID）と `assignedGroups`（`[{id,name}]`）が付き、`members` にはグループ経由のメンバーも含まれます。各メンバーの `via` は持ち方を表し、`"direct"`（個別付与）と経由した所属グループのIDの組み合わせです。所属グループの応答には、そのグループを割り当てている役割グループが `roles`（`[{id,name}]`）として付きます。
+
+```json
+{"id":"crm","name":"CRM利用者","kind":"role","groups":["sales"],"assignedGroups":[{"id":"sales","name":"営業"}],"members":[{"id":"u0012","name":"山田太郎","role":"user","enabled":true,"via":["sales"]}],"channels":[]}
+```
+
+`GET /api/users/{id}/access`（管理者のみ）は、ユーザーの所属グループ、持っている役割とその経路、ログインできる連携アプリを返します。`effectiveGroups` はOpenID Providerの判定に使う実効グループです。連携アプリの `everyone` は `allowedGroups` のないクライアント、`via` は許可の根拠になった実効グループです。`local` モードでは `apps` は空配列です。
+
+```json
+{"userId":"u0012","groups":[{"id":"sales","name":"営業"}],"roles":[{"id":"crm","name":"CRM利用者","via":["sales"]}],"effectiveGroups":["sales","crm"],"apps":[{"id":"crm","name":"CRM","via":["crm"]},{"id":"portal","name":"ポータル","everyone":true}]}
+```
+
+`GET /api/me` は、OpenID Provider が有効なとき、ログインユーザーが使える連携アプリを `apps` に返します。対象は `launchUrl` を持ち、グループ経由の役割を含めて `allowedGroups` を満たすクライアントです。0件のときは `apps` を省略します。
 
 ```json
 {"id":"u0012","name":"山田太郎","groups":["shuno"],"role":"user","apps":[{"id":"hrns","name":"duckhrns","description":"SOP に沿った業務データ処理","url":"/hrns/"}]}

@@ -133,9 +133,10 @@ try {
     }
     const admin = await login('admin');
     await api(admin, '/api/groups', 'POST', {id: 'apps', name: 'アプリ利用者', kind: 'role'});
+    await api(admin, '/api/groups', 'POST', {id: 'team', name: '業務係'});
     await api(admin, '/api/users', 'POST', {users: [
         {id: 'bob', name: 'Bob', password, role: 'user', groups: ['apps']},
-        {id: 'carol', name: 'Carol', password, role: 'user', email: 'carol@example.lg.jp'},
+        {id: 'carol', name: 'Carol', password, role: 'user', email: 'carol@example.lg.jp', groups: ['team']},
     ]});
     const clients = await api(admin, '/api/admin/oidc-clients');
     assert.equal(clients.length, 1);
@@ -229,10 +230,22 @@ try {
     await wait("typeof S !== 'undefined' && S.me?.id === 'carol' && S.channels !== undefined");
     assert.equal(await run("document.querySelector('#appLinks a') === null"), true);
 
+    // Assigning carol's organization group to the role lets her sign in without adding her individually.
+    await api(admin, '/api/groups/apps/groups', 'PATCH', {add: ['team'], remove: []});
+    const access = await api(admin, '/api/users/carol/access');
+    assert.deepEqual(access.roles, [{id: 'apps', name: 'アプリ利用者', via: ['team']}]);
+    assert.deepEqual(access.apps.map(app => [app.id, app.via]), [['testrp', ['apps']]]);
+    const beforeGroupSignIn = results.length;
+    await send('Page.navigate', {url: rp + '/start'});
+    await wait(`location.origin === ${JSON.stringify(rp)} && location.pathname === '/cb'`);
+    assert.equal(results.length, beforeGroupSignIn + 1);
+    assert.equal(results.at(-1).claims?.sub, 'carol', JSON.stringify(results.at(-1)));
+    assert.deepEqual(results.at(-1).userinfo.groups, ['team', 'apps']);
+
     assert.equal(results.some(entry => entry.failure), false, JSON.stringify(results));
     assert.deepEqual(errors, []);
     assert.equal(serverLog.includes(clientSecret), false, 'server log must not contain the client secret');
-    console.log('OpenID Provider browser scenarios passed (login destination, SSO, app menu, logout, access_denied).');
+    console.log('OpenID Provider browser scenarios passed (login destination, SSO, app menu, logout, access_denied, role through a group).');
 } catch (error) {
     console.error(serverLog);
     throw error;

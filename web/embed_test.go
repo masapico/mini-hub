@@ -897,6 +897,9 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`<a href="#roles" data-pane-link="roles">`,
 		`id="changeGroupKind"`,
 		`id="groupAppsSection"`,
+		`id="roleGroupsSection"`,
+		`id="groupRolesSection"`,
+		`id="userAccess"`,
 		`id="newemail" type="email"`,
 		`id="editemail" type="email"`,
 	} {
@@ -914,6 +917,9 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`const selectedUserGroups = (prefix) =>`,
 		`api("/api/admin/oidc-clients")`,
 		`email: $("editemail").value.trim()`,
+		"/api/groups/${encodeURIComponent(S.selectedGroupID)}/groups",
+		"/api/users/${encodeURIComponent(userID)}/access",
+		`renderUserAccess(u.id)`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("group manager script does not contain %q", expected)

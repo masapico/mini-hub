@@ -99,6 +99,31 @@ type GroupMember struct {
 	Name    string      `json:"name"`
 	Role    domain.Role `json:"role"`
 	Enabled bool        `json:"enabled"`
+	// Via is set for role groups: domain.RoleSourceDirect and/or the IDs of
+	// the assigned organization groups the member belongs to.
+	Via []string `json:"via,omitempty"`
+}
+
+// GroupRef names a group in a detail view.
+type GroupRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// RoleAccess is one role a user holds, with where it comes from.
+type RoleAccess struct {
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	Via  []string `json:"via"`
+}
+
+// UserAccess summarizes a user's organization groups and effective roles
+// for the admin page. EffectiveGroups is what OIDC sign-in checks against.
+type UserAccess struct {
+	UserID          string       `json:"userId"`
+	Groups          []GroupRef   `json:"groups"`
+	Roles           []RoleAccess `json:"roles"`
+	EffectiveGroups []string     `json:"effectiveGroups"`
 }
 
 type GroupChannel struct {
@@ -111,6 +136,10 @@ type GroupDetail struct {
 	*domain.Group
 	Members  []GroupMember  `json:"members"`
 	Channels []GroupChannel `json:"channels"`
+	// AssignedGroups names the organization groups of a role group.
+	AssignedGroups []GroupRef `json:"assignedGroups,omitempty"`
+	// Roles names the role groups an organization group is assigned to.
+	Roles []GroupRef `json:"roles,omitempty"`
 }
 
 type ChannelCapabilities struct {
@@ -365,6 +394,7 @@ func (s *Service) CreateGroup(ctx context.Context, actorID string, group domain.
 		return nil, err
 	}
 	group.Version = domain.Version
+	group.Groups = nil
 	if err := s.storage.SaveGroup(ctx, &group); err != nil {
 		return nil, err
 	}
@@ -409,6 +439,18 @@ func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string
 					return nil, fmt.Errorf("%w: チャンネル %q に割り当てられているため、役割グループに変更できません。先にチャンネルから外してください", ErrInvalid, channel.Name)
 				}
 			}
+			groups, err := s.storage.ListGroups(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, role := range groups {
+				if role.Kind == domain.GroupRole && member(role.Groups, groupID) {
+					return nil, fmt.Errorf("%w: アプリ権限 %q に割り当てられているため、役割グループに変更できません。先にアプリ権限から外してください", ErrInvalid, role.Name)
+				}
+			}
+		}
+		if *kind != domain.GroupRole && group.Kind == domain.GroupRole && len(group.Groups) > 0 {
+			return nil, fmt.Errorf("%w: グループが割り当てられているため、所属グループに変更できません。先に割り当てグループを外してください", ErrInvalid)
 		}
 		group.Kind = *kind
 	}
@@ -428,33 +470,125 @@ func (s *Service) GetGroupDetail(ctx context.Context, actorID, groupID string) (
 	}
 	s.groupMu.RLock()
 	defer s.groupMu.RUnlock()
-	group, err := s.storage.GetGroup(ctx, groupID)
+	detail, err := s.groupDetailLocked(ctx, groupID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	return detail, err
+}
+
+// ChangeRoleGroups assigns organization groups to a role group, or removes
+// them. Members of an assigned group hold the role without being listed in
+// the role's members.
+func (s *Service) ChangeRoleGroups(ctx context.Context, actorID, roleID string, add, removeIDs []string) (*GroupDetail, error) {
+	actor, err := s.user(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if actor.Role != domain.RoleAdmin {
+		return nil, ErrForbidden
+	}
+	add, removeIDs = unique(add), unique(removeIDs)
+	for _, id := range add {
+		if member(removeIDs, id) {
+			return nil, fmt.Errorf("%w: グループ %q を同時に追加・解除することはできません", ErrInvalid, id)
+		}
+	}
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	role, err := s.storage.GetGroup(ctx, roleID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	users, err := s.storage.ListUsers(ctx)
+	if role.Kind != domain.GroupRole {
+		return nil, fmt.Errorf("%w: グループを割り当てられるのはアプリ権限（役割グループ）だけです", ErrInvalid)
+	}
+	for _, id := range add {
+		group, err := s.storage.GetGroup(ctx, id)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: グループ %q は存在しません", ErrInvalid, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if group.Kind == domain.GroupRole {
+			return nil, fmt.Errorf("%w: アプリ権限 %q はアプリ権限に割り当てられません。所属グループを指定してください", ErrInvalid, id)
+		}
+	}
+	groups := unique(append(append([]string{}, role.Groups...), add...))
+	for _, id := range removeIDs {
+		groups = remove(groups, id)
+	}
+	if len(groups) == 0 {
+		groups = nil
+	}
+	role.Groups = groups
+	if err := s.storage.SaveGroup(ctx, role); err != nil {
+		return nil, err
+	}
+	detail, err := s.groupDetailLocked(ctx, roleID)
+	if err == nil {
+		s.publishChannelsChanged(ctx)
+	}
+	return detail, err
+}
+
+// GetUserAccess lists a user's organization groups and the roles the user
+// effectively holds, directly or through an assigned group.
+func (s *Service) GetUserAccess(ctx context.Context, actorID, userID string) (*UserAccess, error) {
+	actor, err := s.user(ctx, actorID)
 	if err != nil {
 		return nil, err
 	}
-	channels, err := s.storage.ListChannels(ctx)
+	if actor.Role != domain.RoleAdmin {
+		return nil, ErrForbidden
+	}
+	s.groupMu.RLock()
+	defer s.groupMu.RUnlock()
+	user, err := s.storage.GetUser(ctx, userID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	detail := &GroupDetail{Group: group, Members: []GroupMember{}, Channels: []GroupChannel{}}
-	for _, user := range users {
-		if member(user.Groups, groupID) {
-			detail.Members = append(detail.Members, GroupMember{ID: user.ID, Name: user.Name, Role: user.Role, Enabled: user.Enabled})
-		}
+	groups, err := s.storage.ListGroups(ctx)
+	if err != nil {
+		return nil, err
 	}
-	for _, channel := range channels {
-		if member(channel.Groups, groupID) {
-			detail.Channels = append(detail.Channels, GroupChannel{ID: channel.ID, Name: channel.Name, Type: channel.Type})
-		}
+	byID := make(map[string]domain.Group, len(groups))
+	for _, group := range groups {
+		byID[group.ID] = group
 	}
-	return detail, nil
+	access := &UserAccess{UserID: user.ID, Groups: []GroupRef{}, Roles: []RoleAccess{}, EffectiveGroups: domain.EffectiveGroups(*user, groups)}
+	for _, id := range user.Groups {
+		group, ok := byID[id]
+		if ok && group.Kind == domain.GroupRole {
+			continue
+		}
+		name := id
+		if ok {
+			name = group.Name
+		}
+		access.Groups = append(access.Groups, GroupRef{ID: id, Name: name})
+	}
+	for _, source := range domain.RoleSources(*user, groups) {
+		access.Roles = append(access.Roles, RoleAccess{ID: source.RoleID, Name: byID[source.RoleID].Name, Via: source.Via})
+	}
+	return access, nil
+}
+
+// EffectiveGroups returns the user's direct groups plus the roles assigned
+// to the user's organization groups (see domain.EffectiveGroups).
+func (s *Service) EffectiveGroups(ctx context.Context, user *domain.User) ([]string, error) {
+	groups, err := s.storage.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return domain.EffectiveGroups(*user, groups), nil
 }
 
 func (s *Service) ChangeGroupMembers(ctx context.Context, actorID, groupID string, add, removeIDs []string) (*GroupDetail, error) {
@@ -577,6 +711,21 @@ func (s *Service) DeleteGroup(ctx context.Context, actorID, groupID string) erro
 			_ = s.ReloadAIAccounts(ctx)
 		}
 	}
+	groups, err := s.storage.ListGroups(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range groups {
+		if groups[i].Kind == domain.GroupRole && member(groups[i].Groups, groupID) {
+			groups[i].Groups = remove(groups[i].Groups, groupID)
+			if len(groups[i].Groups) == 0 {
+				groups[i].Groups = nil
+			}
+			if err := s.storage.SaveGroup(ctx, &groups[i]); err != nil {
+				return err
+			}
+		}
+	}
 	if err := s.storage.DeleteGroup(ctx, groupID); err != nil {
 		return err
 	}
@@ -597,10 +746,43 @@ func (s *Service) groupDetailLocked(ctx context.Context, groupID string) (*Group
 	if err != nil {
 		return nil, err
 	}
+	groups, err := s.storage.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
 	detail := &GroupDetail{Group: group, Members: []GroupMember{}, Channels: []GroupChannel{}}
-	for _, user := range users {
-		if member(user.Groups, groupID) {
-			detail.Members = append(detail.Members, GroupMember{ID: user.ID, Name: user.Name, Role: user.Role, Enabled: user.Enabled})
+	if group.Kind == domain.GroupRole {
+		names := make(map[string]string, len(groups))
+		for _, g := range groups {
+			names[g.ID] = g.Name
+		}
+		detail.AssignedGroups = []GroupRef{}
+		for _, id := range group.Groups {
+			name, ok := names[id]
+			if !ok {
+				name = id
+			}
+			detail.AssignedGroups = append(detail.AssignedGroups, GroupRef{ID: id, Name: name})
+		}
+		for _, user := range users {
+			for _, source := range domain.RoleSources(user, groups) {
+				if source.RoleID == groupID {
+					detail.Members = append(detail.Members, GroupMember{ID: user.ID, Name: user.Name, Role: user.Role, Enabled: user.Enabled, Via: source.Via})
+					break
+				}
+			}
+		}
+	} else {
+		detail.Roles = []GroupRef{}
+		for _, role := range groups {
+			if role.Kind == domain.GroupRole && member(role.Groups, groupID) {
+				detail.Roles = append(detail.Roles, GroupRef{ID: role.ID, Name: role.Name})
+			}
+		}
+		for _, user := range users {
+			if member(user.Groups, groupID) {
+				detail.Members = append(detail.Members, GroupMember{ID: user.ID, Name: user.Name, Role: user.Role, Enabled: user.Enabled})
+			}
 		}
 	}
 	for _, channel := range channels {

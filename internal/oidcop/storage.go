@@ -410,6 +410,7 @@ func (s *opStorage) AuthorizeClientIDSecret(_ context.Context, clientID, secret 
 	return nil
 }
 
+// activeUser loads an enabled user whose Groups are the effective groups.
 func (s *opStorage) activeUser(ctx context.Context, userID string) (*domain.User, error) {
 	user, err := s.store.GetUser(ctx, userID)
 	if err != nil {
@@ -418,6 +419,14 @@ func (s *opStorage) activeUser(ctx context.Context, userID string) (*domain.User
 	if !user.Enabled {
 		return nil, oidc.ErrAccessDenied().WithDescription("user is disabled")
 	}
+	// Sign-in checks and the groups claim use the effective groups: roles
+	// assigned to the user's organization groups count like direct ones.
+	// The returned user is never saved.
+	groups, err := s.store.ListGroups(ctx)
+	if err != nil {
+		return nil, oidc.ErrServerError().WithParent(err)
+	}
+	user.Groups = domain.EffectiveGroups(*user, groups)
 	return user, nil
 }
 

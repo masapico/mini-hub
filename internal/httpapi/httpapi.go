@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -418,6 +419,22 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.methodNotAllowed(w, http.MethodPatch)
 		return
 	}
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "groups" && parts[2] != "" && parts[3] == "groups" {
+		if r.Method == http.MethodPatch {
+			a.changeRoleGroups(w, r, userID, parts[2])
+			return
+		}
+		a.methodNotAllowed(w, http.MethodPatch)
+		return
+	}
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "users" && parts[2] != "" && parts[3] == "access" {
+		if r.Method == http.MethodGet {
+			a.userAccess(w, r, userID, parts[2])
+			return
+		}
+		a.methodNotAllowed(w, http.MethodGet)
+		return
+	}
 	if len(parts) == 3 && parts[0] == "api" && parts[1] == "users" && parts[2] != "" {
 		if r.Method == http.MethodPut {
 			a.updateUser(w, r, userID, parts[2])
@@ -663,6 +680,60 @@ func (a *API) changeGroupMembers(w http.ResponseWriter, r *http.Request, actorID
 	a.writeJSON(w, http.StatusOK, detail)
 }
 
+func (a *API) changeRoleGroups(w http.ResponseWriter, r *http.Request, actorID, roleID string) {
+	var input struct {
+		Add    []string `json:"add"`
+		Remove []string `json:"remove"`
+	}
+	if !a.decode(w, r, &input) {
+		return
+	}
+	detail, err := a.service.ChangeRoleGroups(r.Context(), actorID, roleID, input.Add, input.Remove)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, detail)
+}
+
+// UserAppAccess is a configured OpenID Connect client the user may sign in
+// to. Via lists the user's effective groups that allowedGroups names; it is
+// empty when the client allows everyone.
+type UserAppAccess struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Everyone bool     `json:"everyone,omitempty"`
+	Via      []string `json:"via,omitempty"`
+}
+
+type userAccessView struct {
+	*service.UserAccess
+	Apps []UserAppAccess `json:"apps"`
+}
+
+func (a *API) userAccess(w http.ResponseWriter, r *http.Request, actorID, userID string) {
+	access, err := a.service.GetUserAccess(r.Context(), actorID, userID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	view := userAccessView{UserAccess: access, Apps: []UserAppAccess{}}
+	if a.clients != nil {
+		for _, client := range a.clients() {
+			app := UserAppAccess{ID: client.ID, Name: client.Name, Everyone: len(client.AllowedGroups) == 0}
+			for _, group := range client.AllowedGroups {
+				if slices.Contains(access.EffectiveGroups, group) {
+					app.Via = append(app.Via, group)
+				}
+			}
+			if app.Everyone || len(app.Via) > 0 {
+				view.Apps = append(view.Apps, app)
+			}
+		}
+	}
+	a.writeJSON(w, http.StatusOK, view)
+}
+
 func (a *API) deleteGroup(w http.ResponseWriter, r *http.Request, actorID, groupID string) {
 	if err := a.service.DeleteGroup(r.Context(), actorID, groupID); err != nil {
 		a.writeError(w, err)
@@ -782,7 +853,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	view := userView(user, csrf)
 	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
 	if a.apps != nil {
-		view.Apps = a.apps(user.Groups)
+		groups, err := a.service.EffectiveGroups(r.Context(), user)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		view.Apps = a.apps(groups)
 	}
 	a.writeJSON(w, http.StatusOK, view)
 }
@@ -815,7 +891,12 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, userID string) {
 	view := userView(user, csrf)
 	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
 	if a.apps != nil {
-		view.Apps = a.apps(user.Groups)
+		groups, err := a.service.EffectiveGroups(r.Context(), user)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		view.Apps = a.apps(groups)
 	}
 	a.writeJSON(w, http.StatusOK, view)
 }

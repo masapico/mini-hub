@@ -102,3 +102,79 @@ func TestOIDCClientsAreListedOnlyToAdministrators(t *testing.T) {
 		t.Fatalf("POST status=%d", code)
 	}
 }
+
+func TestRoleGroupAssignmentAndUserAccessHTTP(t *testing.T) {
+	store, err := storetest.New(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, u := range []domain.User{
+		{ID: "admin", Name: "Admin", Role: domain.RoleAdmin, Enabled: true},
+		{ID: "alice", Name: "Alice", Groups: []string{"sales"}, Role: domain.RoleUser, Enabled: true},
+	} {
+		u := u
+		if err := store.SaveUser(ctx, &u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, g := range []domain.Group{{ID: "sales", Name: "営業"}, {ID: "crm", Name: "CRM", Kind: domain.GroupRole}} {
+		g := g
+		g.Version = domain.Version
+		if err := store.SaveGroup(ctx, &g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps := func(groups []string) []httpapi.AppLink {
+		if slices.Contains(groups, "crm") {
+			return []httpapi.AppLink{{ID: "crm", Name: "CRM", URL: "/crm/"}}
+		}
+		return nil
+	}
+	clients := func() []httpapi.OIDCClientView {
+		return []httpapi.OIDCClientView{
+			{ID: "crm", Name: "CRM", AllowedGroups: []string{"crm"}},
+			{ID: "portal", Name: "Portal"},
+			{ID: "hr", Name: "HR", AllowedGroups: []string{"hr"}},
+		}
+	}
+	var logs bytes.Buffer
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, slog.New(slog.NewJSONHandler(&logs, nil)), httpapi.WithApps(apps), httpapi.WithOIDCClients(clients))
+	if res := request(t, handler, http.MethodPatch, "/api/groups/crm/groups", "alice", map[string]any{"add": []string{"sales"}}); res.Code != http.StatusForbidden {
+		t.Fatalf("non-admin assignment status=%d", res.Code)
+	}
+	res := request(t, handler, http.MethodPatch, "/api/groups/crm/groups", "admin", map[string]any{"add": []string{"sales"}})
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"assignedGroups":[{"id":"sales","name":"営業"}]`) || !strings.Contains(res.Body.String(), `"via":["sales"]`) {
+		t.Fatalf("assignment status=%d body=%s", res.Code, res.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"path":"/api/groups/crm/groups"`) {
+		t.Fatalf("assignment not audited: %s", logs.String())
+	}
+	var me struct {
+		Apps []httpapi.AppLink `json:"apps"`
+	}
+	if err := json.Unmarshal(request(t, handler, http.MethodGet, "/api/me", "alice", nil).Body.Bytes(), &me); err != nil || len(me.Apps) != 1 {
+		t.Fatalf("alice apps=%v err=%v", me.Apps, err)
+	}
+	if res := request(t, handler, http.MethodGet, "/api/users/alice/access", "alice", nil); res.Code != http.StatusForbidden {
+		t.Fatalf("non-admin access status=%d", res.Code)
+	}
+	var access struct {
+		Groups []service.GroupRef      `json:"groups"`
+		Roles  []service.RoleAccess    `json:"roles"`
+		Apps   []httpapi.UserAppAccess `json:"apps"`
+	}
+	res = request(t, handler, http.MethodGet, "/api/users/alice/access", "admin", nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &access); err != nil {
+		t.Fatalf("access status=%d body=%s", res.Code, res.Body.String())
+	}
+	if len(access.Groups) != 1 || access.Groups[0].Name != "営業" || len(access.Roles) != 1 || access.Roles[0].ID != "crm" || !slices.Equal(access.Roles[0].Via, []string{"sales"}) {
+		t.Fatalf("access=%+v", access)
+	}
+	if len(access.Apps) != 2 || access.Apps[0].ID != "crm" || !slices.Equal(access.Apps[0].Via, []string{"crm"}) || access.Apps[1].ID != "portal" || !access.Apps[1].Everyone {
+		t.Fatalf("apps=%+v", access.Apps)
+	}
+	if res := request(t, handler, http.MethodGet, "/api/users/nobody/access", "admin", nil); res.Code != http.StatusNotFound {
+		t.Fatalf("unknown user status=%d", res.Code)
+	}
+}

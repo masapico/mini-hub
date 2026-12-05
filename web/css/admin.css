@@ -125,3 +125,7 @@
         .admin-pane-body.channel-manager { min-height: 70vh; }
     }
 }
+
+/* Read-only access summary in the user editor. */
+.user-access { margin-top: 1.5rem; }
+.user-access h5 { font-size: 0.875rem; font-weight: 700; margin: 0.75rem 0 0.25rem; }

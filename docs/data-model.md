@@ -269,6 +269,7 @@ erDiagram
 
 - **`users.data.email`**（任意）: メールアドレス。持たない利用者は省略します。OpenID Providerの `email` クレームに使い、一意性は求めません。
 - **`groups.data.kind`**（任意）: 省略は所属グループ、`"role"` は役割グループ（管理画面の「アプリ権限」のロール）。役割グループはチャンネル割当とメンションの対象外です。
+- **`groups.data.groups`**（任意・役割グループのみ）: 役割を割り当てる所属グループのID。そのメンバーは個別に追加しなくても役割を持ち、OpenID Providerのログイン可否と `groups` クレームに反映されます。割り当ては1段のみです。
 - **`sessions.data.createdAt`**（任意）: ログイン時刻。OpenID Providerの `auth_time`、`prompt=login`、`max_age` の判定に使います。省略された既存セッションは有効期限から推定します。
 
 いずれも省略可能なJSON項目のため、既存データの移行は不要です。

@@ -41,7 +41,7 @@ async function assertModalFits(page, modalID) {
         const users = Array.from({ length: 500 }, (_, i) => ({ id: `u${String(i).padStart(3, '0')}`, name: `ユーザー${String(499 - i).padStart(3, '0')}`, enabled: i !== 499 }));
         users[1].name = users[2].name = '同名';
         let detail = { id: 'general', name: '全社連絡', type: 'public', members: ['u000', 'u499'], managers: ['u000'], groups: ['sales'], users, effectiveMembers: [], capabilities: { manageSettings: true, manageMembers: true, archive: true, restore: false } };
-        let failSave = false, posted;
+        let failSave = false, posted, roleGroupsPatch;
         const creations = [];
         const serve = async route => {
             const request = route.request(), p = new URL(request.url()).pathname;
@@ -54,7 +54,13 @@ async function assertModalFits(page, modalID) {
             if (p === '/api/groups') return route.fulfill({ json: [{ id: 'sales', name: '営業' }, { id: 'dev', name: '開発' }, { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role' }] });
             if (['/api/users', '/api/users/directory', '/api/admin/webhooks'].includes(p)) return route.fulfill({ json: [] });
             if (p === '/api/admin/oidc-clients') return route.fulfill({ json: [{ id: 'duckhrns', name: 'duckhrns', allowedGroups: ['hrns-admin'] }] });
-            if (p === '/api/groups/hrns-admin') return route.fulfill({ json: { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role', members: [], channels: [] } });
+            const roleDetail = { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role', groups: ['sales'], assignedGroups: [{ id: 'sales', name: '営業' }], members: [{ id: 'u001', name: '経由ユーザー', role: 'user', enabled: true, via: ['sales'] }, { id: 'u002', name: '個別ユーザー', role: 'user', enabled: true, via: ['direct'] }], channels: [] };
+            if (p === '/api/groups/hrns-admin') return route.fulfill({ json: roleDetail });
+            if (p === '/api/groups/hrns-admin/groups') {
+                roleGroupsPatch = request.postDataJSON();
+                return route.fulfill({ json: { ...roleDetail, groups: ['sales', 'dev'], assignedGroups: [...roleDetail.assignedGroups, { id: 'dev', name: '開発' }] } });
+            }
+            if (p === '/api/users/u001/access') return route.fulfill({ json: { userId: 'u001', groups: [{ id: 'sales', name: '営業' }], roles: [{ id: 'hrns-admin', name: 'duckhrns管理', via: ['sales'] }], effectiveGroups: ['sales', 'hrns-admin'], apps: [{ id: 'duckhrns', name: 'duckhrns', via: ['hrns-admin'] }, { id: 'portal', name: 'ポータル', everyone: true }] } });
             if (p === '/api/channels/general/members') {
                 posted = request.postDataJSON();
                 if (failSave) return route.fulfill({ status: 500, json: { error: '保存失敗テスト' } });
@@ -221,6 +227,18 @@ async function assertModalFits(page, modalID) {
         assert(await admin.locator('#groupChannelsSection').isHidden());
         await admin.waitForFunction(() => $('groupApps').textContent.includes('duckhrns'));
         assert.equal(await admin.locator('#changeGroupKind').innerText(), '所属グループに変更');
+        // Organization groups assigned to the role; members through a group cannot be removed here.
+        assert(await admin.locator('#roleGroupsSection').isVisible());
+        assert(await admin.locator('#groupRolesSection').isHidden());
+        assert((await admin.locator('#roleGroups').innerText()).includes('営業'));
+        assert.deepEqual(await admin.locator('#roleGroupCandidate option').evaluateAll(options => options.map(option => option.value)), ['dev']);
+        assert(await admin.locator('#groupMembers input[value="u001"]').isDisabled());
+        assert(await admin.locator('#groupMembers input[value="u002"]').isEnabled());
+        assert((await admin.locator('#groupMembers').innerText()).includes('「営業」経由'));
+        assert.equal(await admin.locator('#groupMemberCount').innerText(), '2 名（個別付与 1 名）');
+        await admin.locator('#addRoleGroup').click();
+        await admin.waitForFunction(() => $('roleGroups').textContent.includes('開発'));
+        assert.deepEqual(roleGroupsPatch, { add: ['dev'], remove: [] });
         await admin.locator('[data-pane-link="groups"]').click();
         await admin.waitForFunction(() => $('groupModalTitle').textContent === 'グループ');
         await admin.locator('[data-pane-link="ai"]').click();
@@ -232,6 +250,12 @@ async function assertModalFits(page, modalID) {
         await admin.locator('#pane-users').waitFor({ state: 'visible' });
         assert.equal(await admin.locator('#editgroups option').count(), 2);
         assert.deepEqual(await admin.locator('#editroles option').evaluateAll(options => options.map(option => option.value)), ['hrns-admin']);
+        // The user editor summarizes groups, roles (direct or through a group) and apps.
+        await admin.evaluate(() => editUser({ id: 'u001', name: '経由ユーザー', role: 'user', enabled: true, groups: ['sales'] }, null));
+        await admin.waitForFunction(() => $('userAccessBody').textContent.includes('ポータル'));
+        const accessText = await admin.locator('#userAccessBody').innerText();
+        for (const expected of ['所属グループ', '営業', 'duckhrns管理', '「営業」経由', '「duckhrns管理」で許可', '全員に許可'])
+            assert(accessText.includes(expected), accessText);
         await admin.evaluate(() => {
             const longID = 'a'.repeat(64), longName = '長い表示名'.repeat(20);
             const user = document.createElement('button');

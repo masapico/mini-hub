@@ -33,14 +33,17 @@ const (
 	GroupRole GroupKind = "role"
 )
 
-// Group is organization metadata. User.Groups is the source of truth for membership.
-// Role groups carry application roles (for example for OIDC clients); they
-// cannot be assigned to channels or mentioned.
+// Group is organization metadata. User.Groups is the source of truth for
+// direct membership. Role groups carry application roles (for example for
+// OIDC clients); they cannot be assigned to channels or mentioned.
+// A role group may list organization groups in Groups: their members hold
+// the role as well (one level only; see EffectiveGroups).
 type Group struct {
 	Version int       `json:"version"`
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Kind    GroupKind `json:"kind,omitempty"`
+	Groups  []string  `json:"groups,omitempty"`
 }
 
 // Session contains only the hash of the browser token; the raw token is never persisted.

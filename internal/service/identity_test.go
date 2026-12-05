@@ -112,3 +112,104 @@ func TestRoleGroupMentionNotifiesNobody(t *testing.T) {
 		t.Fatalf("org group mention=%v", m.MentionUserIDs)
 	}
 }
+
+func TestRoleGroupAssignmentGrantsRoleToGroupMembers(t *testing.T) {
+	svc := setup(t)
+	ctx := context.Background()
+	for _, g := range []domain.Group{
+		{ID: "sales", Name: "営業"},
+		{ID: "dev", Name: "開発"},
+		{ID: "crm", Name: "CRM", Kind: domain.GroupRole},
+		{ID: "wiki", Name: "Wiki", Kind: domain.GroupRole},
+	} {
+		if _, err := svc.CreateGroup(ctx, "admin", g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.ChangeGroupMembers(ctx, "admin", "sales", []string{"alice"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeGroupMembers(ctx, "admin", "crm", []string{"alice", "bob"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeRoleGroups(ctx, "alice", "crm", []string{"sales"}, nil); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("non-admin error=%v", err)
+	}
+	if _, err := svc.ChangeRoleGroups(ctx, "admin", "sales", []string{"dev"}, nil); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("assigning to an organization group error=%v", err)
+	}
+	if _, err := svc.ChangeRoleGroups(ctx, "admin", "crm", []string{"wiki"}, nil); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("assigning a role error=%v", err)
+	}
+	if _, err := svc.ChangeRoleGroups(ctx, "admin", "crm", []string{"missing"}, nil); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("assigning an unknown group error=%v", err)
+	}
+	if _, err := svc.ChangeRoleGroups(ctx, "admin", "missing", []string{"sales"}, nil); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("unknown role error=%v", err)
+	}
+	for _, role := range []string{"crm", "wiki"} {
+		if _, err := svc.ChangeRoleGroups(ctx, "admin", role, []string{"sales", "dev"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detail, err := svc.GetGroupDetail(ctx, "admin", "crm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.AssignedGroups) != 2 || detail.AssignedGroups[0].Name != "営業" {
+		t.Fatalf("assigned groups=%+v", detail.AssignedGroups)
+	}
+	via := map[string][]string{}
+	for _, m := range detail.Members {
+		via[m.ID] = m.Via
+	}
+	if len(via) != 2 || len(via["alice"]) != 2 || via["alice"][0] != domain.RoleSourceDirect || via["alice"][1] != "sales" || len(via["bob"]) != 1 || via["bob"][0] != domain.RoleSourceDirect {
+		t.Fatalf("members via=%v", via)
+	}
+	org, err := svc.GetGroupDetail(ctx, "admin", "sales")
+	if err != nil || len(org.Roles) != 2 || org.Roles[0].ID != "crm" {
+		t.Fatalf("organization group roles=%+v err=%v", org, err)
+	}
+
+	access, err := svc.GetUserAccess(ctx, "admin", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(access.Groups) != 1 || access.Groups[0].ID != "sales" || len(access.Roles) != 2 || access.Roles[1].ID != "wiki" || access.Roles[1].Via[0] != "sales" {
+		t.Fatalf("access=%+v", access)
+	}
+	if _, err := svc.GetUserAccess(ctx, "alice", "alice"); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("non-admin access error=%v", err)
+	}
+
+	// Kind changes must not leave dangling assignments.
+	if _, err := svc.UpdateGroup(ctx, "admin", "sales", "営業", ptr(domain.GroupRole)); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("assigned group to role error=%v", err)
+	}
+	if _, err := svc.UpdateGroup(ctx, "admin", "crm", "CRM", ptr(domain.GroupOrg)); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("role with groups to organization error=%v", err)
+	}
+	if _, err := svc.UpdateGroup(ctx, "admin", "crm", "CRM 改", nil); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = svc.GetGroupDetail(ctx, "admin", "crm")
+	if err != nil || len(detail.Groups) != 2 {
+		t.Fatalf("rename lost assignments: %+v err=%v", detail, err)
+	}
+
+	// Deleting an organization group removes it from every role.
+	if err := svc.DeleteGroup(ctx, "admin", "sales"); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = svc.GetGroupDetail(ctx, "admin", "wiki")
+	if err != nil || len(detail.Groups) != 1 || detail.Groups[0] != "dev" || len(detail.Members) != 0 {
+		t.Fatalf("after delete wiki=%+v err=%v", detail, err)
+	}
+	detail, err = svc.ChangeRoleGroups(ctx, "admin", "wiki", nil, []string{"dev"})
+	if err != nil || detail.Groups != nil || detail.AssignedGroups == nil {
+		t.Fatalf("after removal wiki=%+v err=%v", detail, err)
+	}
+	if _, err := svc.UpdateGroup(ctx, "admin", "wiki", "Wiki", ptr(domain.GroupOrg)); err != nil {
+		t.Fatalf("role without groups to organization: %v", err)
+	}
+}
