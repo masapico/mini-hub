@@ -359,7 +359,7 @@ WebhookメッセージはSlack互換ペイロード（`{"text": "...", "attachme
 
 ## 業務アプリのログイン連携（OpenID Connect）
 
-minihubをOpenID Connectプロバイダー（OP）にすると、同じサイトに置いた業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーIDとパスワードでログインできます。minihubにログイン済みなら、業務アプリを開いてもパスワードを再入力しません。
+minihubをOpenID Connectプロバイダー（OP）にすると、同じサイトに置いた業務アプリがminihubのユーザーIDとパスワードでログインできます。minihubにログイン済みなら、業務アプリを開いてもパスワードを再入力しません。
 
 ### 前提
 

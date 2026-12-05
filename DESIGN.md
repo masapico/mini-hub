@@ -8,7 +8,7 @@ AIメンションはOpenAI互換の非ストリーミングChat Completions API�
 
 AI投稿は通常のStorage経由で連番・スレッドを保存し、任意の`ai`メタデータで投稿者を識別します。SQLiteはスキーマv6で`ai_accounts`テーブルおよび`ai_account_groups`ビューを追加（v5で`attachments`列、v4で`ai`列を追加）し、既存DBをトランザクションで更新します。旧バイナリへの復帰には更新前バックアップを使用します。`ai_`はAI投稿者用の予約接頭辞で、AIは認証・参加ユーザーとして登録しません。
 
-認証は既定でminihub内のローカル認証です。`auth.mode` を `provider` にすると、minihub自身がOpenID Connectプロバイダー（OP）になり、同じサイトの業務アプリ（mini-aigw、duckhrnsなど）がminihubのユーザーでログインします。詳細は[認証モードとOpenID Provider](#27-認証モードとopenid-provider)を参照してください。
+認証は既定でminihub内のローカル認証です。`auth.mode` を `provider` にすると、minihub自身がOpenID Connectプロバイダー（OP）になり、同じサイトの業務アプリがminihubのユーザーでログインします。詳細は[認証モードとOpenID Provider](#27-認証モードとopenid-provider)を参照してください。
 
 外部システム連携としてIncoming Webhookを提供します。Slack互換形式（`{"text": "..."}`, `{"attachments": [...]}`）およびプレーンテキストを受け付け、URL埋め込みまたはヘッダーによるトークン認証、特定スレッドへの返信指定、過負荷防止レート制限（1秒5件・1分60件）を備え、SQLiteスキーマv8の`webhooks`テーブルで管理します。
 
