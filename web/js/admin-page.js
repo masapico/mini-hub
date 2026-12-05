@@ -66,12 +66,14 @@ async function loadGroups() {
     const groups = await api("/api/groups");
     S.groups = new Map(groups.map((group) => [group.id, group.name]));
     S.groupKinds = new Map(groups.map((group) => [group.id, group.kind || ""]));
+    // Each select lists one kind: organization groups ("") or roles ("role").
     document.querySelectorAll(".group-select").forEach((select) => {
         const selected = new Set(Array.from(select.selectedOptions, (option) => option.value));
-        select.replaceChildren(...groups.map((group) => {
+        const kind = select.dataset.groupKind || "";
+        select.replaceChildren(...groups.filter((group) => (group.kind || "") === kind).map((group) => {
             const option = document.createElement("option");
             option.value = group.id;
-            option.textContent = `${group.name} (${group.id})${group.kind === "role" ? " · 役割" : ""}`;
+            option.textContent = `${group.name} (${group.id})`;
             option.selected = selected.has(group.id);
             return option;
         }));
@@ -100,7 +102,9 @@ const closeMainMentionMenu = () => {};
 const stopTyping = () => {};
 
 // --- Routing -------------------------------------------------------------
-const panes = ["users", "groups", "channels", "ai", "webhooks", "apps"];
+const panes = ["users", "groups", "roles", "channels", "ai", "webhooks", "apps"];
+// Roles are groups of kind "role"; they share the groups section.
+const paneSection = (pane) => pane === "roles" ? "groups" : pane;
 let currentPane = "", routing = false;
 
 function parseHash() {
@@ -141,7 +145,7 @@ window.MinihubAdmin = {
 let lastHash = "";
 
 async function route() {
-    const { pane, id } = parseHash();
+    let { pane, id } = parseHash();
     if (lastHash && location.hash !== lastHash && !canLeave(pane, id)) {
         history.pushState(null, "", lastHash);
         return;
@@ -149,16 +153,28 @@ async function route() {
     routing = true;
     lastHash = location.hash || hashFor(pane, id);
     try {
+        // A group link under the wrong menu (an old bookmark, or a kind change)
+        // opens under the menu that matches the group's kind.
+        if ((pane === "groups" || pane === "roles") && id) {
+            await loadGroups();
+            const kind = S.groupKinds.get(id);
+            if (kind !== undefined && (kind === "role") !== (pane === "roles")) {
+                pane = kind === "role" ? "roles" : "groups";
+                history.replaceState(null, "", hashFor(pane, id));
+                lastHash = location.hash;
+            }
+        }
         currentPane = pane;
+        const section = paneSection(pane);
+        for (const name of new Set(panes.map(paneSection))) $(`pane-${name}`).hidden = name !== section;
         for (const name of panes) {
-            $(`pane-${name}`).hidden = name !== pane;
             const link = document.querySelector(`[data-pane-link="${name}"]`);
             if (name === pane) link.setAttribute("aria-current", "page");
             else link.removeAttribute("aria-current");
         }
         const views = window.MinihubAdminViews;
         if (pane === "users") await views.openUsers(id);
-        else if (pane === "groups") await views.openGroups(id);
+        else if (pane === "groups" || pane === "roles") await views.openGroups(id, pane === "roles" ? "role" : "");
         else if (pane === "channels") { await loadChannels(); await openChannelManagement(id); }
         else if (pane === "ai") await views.openAI(id);
         else if (pane === "webhooks") { await loadChannels(); await views.openWebhooks(id); }

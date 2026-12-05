@@ -56,6 +56,26 @@ $("channelForm").onsubmit = async (e) => {
 
 // --- Groups, Channels & AI Accounts Management ---
 S.groupItems = [];
+// The groups pane serves two menus: organization groups (kind "") under
+// "グループ" and roles (kind "role") under "アプリ権限".
+S.groupKindFilter = "";
+S.oidcClients = null;
+const groupTexts = {
+    "": {
+        pane: "groups", title: "グループ", noun: "グループ", create: "新規作成",
+        lead: "課・係などの所属を管理します。チャンネルの参加グループと @グループ メンションに使います。",
+        empty: "グループが登録されていません", noMatch: "該当するグループはありません",
+        pick: "左の一覧からグループを選択してください。", changeTo: "ロールに変更",
+    },
+    role: {
+        pane: "roles", title: "アプリ権限", noun: "ロール", create: "ロールを作成",
+        lead: "連携アプリ（SSO）へのログイン許可やアプリ内の権限に使うロールを管理します。チャンネルとメンションには使えません。",
+        empty: "ロールが登録されていません", noMatch: "該当するロールはありません",
+        pick: "左の一覧からロールを選択してください。", changeTo: "所属グループに変更",
+    },
+};
+const groupText = () => groupTexts[S.groupKindFilter];
+const groupsOfKind = () => S.groupItems.filter((group) => (group.kind || "") === S.groupKindFilter);
 S.selectedGroupID = "";
 S.groupDetail = null;
 
@@ -66,12 +86,13 @@ const groupMemberCount = (groupID) =>
 
 function renderGroupList() {
     const query = $("groupSearch").value.trim().toLocaleLowerCase("ja-JP");
-    const groups = S.groupItems.filter((group) =>
+    const items = groupsOfKind();
+    const groups = items.filter((group) =>
         !query || group.id.toLocaleLowerCase().includes(query) ||
         group.name.toLocaleLowerCase("ja-JP").includes(query));
     const host = $("groupList");
     host.replaceChildren();
-    $("groupCount").textContent = `${groups.length} / ${S.groupItems.length} 件`;
+    $("groupCount").textContent = `${groups.length} / ${items.length} 件`;
     for (const group of groups) {
         const row = document.createElement("button");
         row.type = "button";
@@ -79,7 +100,7 @@ function renderGroupList() {
         row.classList.toggle("selected", group.id === S.selectedGroupID);
         row.innerHTML = '<span><b></b><small></small></span><span class="group-row-count"></span>';
         row.querySelector("b").textContent = group.name;
-        row.querySelector("small").textContent = group.kind === "role" ? `${group.id} · 役割` : group.id;
+        row.querySelector("small").textContent = group.id;
         row.querySelector(".group-row-count").textContent = `${groupMemberCount(group.id)} 名`;
         row.onclick = () => selectManagedGroup(group.id);
         host.append(row);
@@ -87,7 +108,7 @@ function renderGroupList() {
     if (!groups.length) {
         const empty = document.createElement("div");
         empty.className = "group-list-empty";
-        empty.textContent = query ? "該当するグループはありません" : "グループが登録されていません";
+        empty.textContent = query ? groupText().noMatch : groupText().empty;
         host.append(empty);
     }
 }
@@ -101,16 +122,16 @@ function showGroupPane(pane) {
 async function renderGroups(selectID = S.selectedGroupID) {
     const [groups] = await Promise.all([loadGroups(), listUsers()]);
     S.groupItems = groups;
-    S.selectedGroupID = groups.some((group) => group.id === selectID) ? selectID : "";
+    S.selectedGroupID = groupsOfKind().some((group) => group.id === selectID) ? selectID : "";
     renderGroupList();
     if (S.selectedGroupID) await selectManagedGroup(S.selectedGroupID);
-    else showGroupPane(groups.length ? "empty" : "create");
+    else showGroupPane(groupsOfKind().length ? "empty" : "create");
 }
 
 async function selectManagedGroup(groupID) {
     try {
         S.selectedGroupID = groupID;
-        window.MinihubAdmin?.selected("groups", groupID);
+        window.MinihubAdmin?.selected(groupText().pane, groupID);
         S.groupDetail = await api(`/api/groups/${encodeURIComponent(groupID)}`);
         $("groupAddPanel").classList.add("hidden");
         $("groupMemberSearch").value = "";
@@ -178,7 +199,11 @@ function renderGroupDetail() {
     $("groupDetailTitle").textContent = detail.name;
     $("groupDetailID").textContent = `ID: ${detail.id}`;
     $("groupName").value = detail.name;
-    $("groupKind").value = detail.kind || "";
+    $("changeGroupKind").textContent = groupText().changeTo;
+    const role = (detail.kind || "") === "role";
+    $("groupChannelsSection").classList.toggle("hidden", role);
+    $("groupAppsSection").classList.toggle("hidden", !role);
+    if (role) renderGroupApps(detail.id);
     renderGroupMembers();
     renderGroupCandidates();
     const channels = $("groupChannels");
@@ -196,6 +221,32 @@ function renderGroupDetail() {
         empty.className = "group-list-empty";
         empty.textContent = "割り当てられたチャンネルはありません";
         channels.append(empty);
+    }
+}
+
+// renderGroupApps lists the OpenID Connect clients a role lets its members
+// sign in to. The client list comes from the configuration file, so it is
+// fetched once per page load.
+async function renderGroupApps(groupID) {
+    const host = $("groupApps");
+    if (!S.oidcClients) {
+        try { S.oidcClients = await api("/api/admin/oidc-clients"); } catch { S.oidcClients = []; }
+    }
+    if (S.groupDetail?.id !== groupID) return;
+    host.replaceChildren();
+    for (const client of S.oidcClients.filter((c) => (c.allowedGroups || []).includes(groupID))) {
+        const row = document.createElement("div");
+        row.className = "group-channel-row";
+        row.innerHTML = "<span></span><small></small>";
+        row.querySelector("span").textContent = client.name;
+        row.querySelector("small").textContent = client.id;
+        host.append(row);
+    }
+    if (!host.children.length) {
+        const empty = document.createElement("div");
+        empty.className = "group-list-empty";
+        empty.textContent = "このロールでログインを許可している連携アプリはありません";
+        host.append(empty);
     }
 }
 
@@ -222,7 +273,22 @@ async function changeManagedGroupMembers(add, remove) {
     renderGroupList();
 }
 
-async function openGroups(groupID = "") {
+async function openGroups(groupID = "", kind = "") {
+    if (S.groupKindFilter !== kind) {
+        S.selectedGroupID = "";
+        S.groupDetail = null;
+    }
+    S.groupKindFilter = kind;
+    const text = groupText();
+    $("groupModalTitle").textContent = text.title;
+    $("groupPaneLead").textContent = text.lead;
+    $("groupSearchLabel").textContent = `登録済み${text.noun}`;
+    $("newGroup").textContent = text.create;
+    $("groupFormTitle").textContent = `新しい${text.noun}`;
+    document.querySelector('label[for="gid"]').firstChild.textContent = `${text.noun}ID`;
+    $("groupEmpty").textContent = text.pick;
+    $("deleteGroup").textContent = `${text.noun}を削除`;
+    $("groupForm").reset();
     $("groupSearch").value = "";
     $("groupMemberSearch").value = "";
     $("groupCandidateSearch").value = "";
@@ -248,7 +314,7 @@ $("addGroupMembers").onclick = async () => {
     try {
         await changeManagedGroupMembers(add, []);
         $("groupAddPanel").classList.add("hidden");
-        note(`${add.length} 名をグループに追加しました`);
+        note(`${add.length} 名を${groupText().noun}に追加しました`);
     } catch (error) { note(error.message, true); }
 };
 $("removeGroupMembers").onclick = async () => {
@@ -256,25 +322,41 @@ $("removeGroupMembers").onclick = async () => {
     if (!remove.length) return;
     try {
         await changeManagedGroupMembers([], remove);
-        note(`${remove.length} 名をグループから解除しました`);
+        note(`${remove.length} 名を${groupText().noun}から解除しました`);
     } catch (error) { note(error.message, true); }
 };
 $("groupNameForm").onsubmit = async (event) => {
     event.preventDefault();
     try {
         const group = await api(`/api/groups/${encodeURIComponent(S.selectedGroupID)}`, {
-            method: "PUT", body: JSON.stringify({ name: $("groupName").value.trim(), kind: $("groupKind").value }),
+            method: "PUT", body: JSON.stringify({ name: $("groupName").value.trim() }),
         });
         S.groupDetail.name = group.name;
-        S.groupDetail.kind = group.kind || "";
         await loadGroups();
         await renderGroups(group.id);
-        note("グループを更新しました");
+        note(`${groupText().noun}を更新しました`);
+    } catch (error) { note(error.message, true); }
+};
+$("changeGroupKind").onclick = async () => {
+    const detail = S.groupDetail;
+    const toRole = S.groupKindFilter !== "role";
+    const message = toRole
+        ? `「${detail.name}」をロール（アプリ権限）に変更します。\n\nチャンネルの参加グループや @グループ メンションには使えなくなります。所属ユーザーはそのまま引き継ぎます。`
+        : `「${detail.name}」を所属グループに変更します。\n\nチャンネルの参加グループや @グループ メンションに使えるようになります。所属ユーザーはそのまま引き継ぎます。`;
+    if (!window.confirm(message)) return;
+    try {
+        await api(`/api/groups/${encodeURIComponent(detail.id)}`, {
+            method: "PUT", body: JSON.stringify({ name: detail.name, kind: toRole ? "role" : "" }),
+        });
+        note(toRole ? "ロールに変更しました" : "所属グループに変更しました");
+        location.hash = `#${toRole ? "roles" : "groups"}/${encodeURIComponent(detail.id)}`;
     } catch (error) { note(error.message, true); }
 };
 $("deleteGroup").onclick = async () => {
     const detail = S.groupDetail;
-    const message = `「${detail.name}」を削除します。\n\n所属ユーザー: ${detail.members.length} 名\n割当チャンネル: ${detail.channels.length} 件\n\n所属とチャンネル割当も解除されます。この操作は元に戻せません。`;
+    const message = (detail.kind || "") === "role"
+        ? `ロール「${detail.name}」を削除します。\n\n所属ユーザー: ${detail.members.length} 名\n\nこのロールでログインを許可していた連携アプリには、所属ユーザーがログインできなくなります。この操作は元に戻せません。`
+        : `「${detail.name}」を削除します。\n\n所属ユーザー: ${detail.members.length} 名\n割当チャンネル: ${detail.channels.length} 件\n\n所属とチャンネル割当も解除されます。この操作は元に戻せません。`;
     if (!window.confirm(message)) return;
     try {
         await api(`/api/groups/${encodeURIComponent(detail.id)}`, { method: "DELETE" });
@@ -282,7 +364,7 @@ $("deleteGroup").onclick = async () => {
         S.groupDetail = null;
         await refreshAfterGroupChange();
         await renderGroups();
-        note("グループを削除しました");
+        note(`${groupText().noun}を削除しました`);
     } catch (error) { note(error.message, true); }
 };
 $("groupForm").onsubmit = async (event) => {
@@ -294,12 +376,12 @@ $("groupForm").onsubmit = async (event) => {
             body: JSON.stringify({
                 id: $("gid").value.trim(),
                 name: $("gname").value.trim(),
-                kind: $("gkind").value,
+                kind: S.groupKindFilter,
             }),
         });
         event.target.reset();
         await renderGroups(id);
-        note("グループを登録しました");
+        note(`${groupText().noun}を登録しました`);
     } catch (error) {
         note(error.message, true);
     }
@@ -318,7 +400,7 @@ function renderAIGroupCheckboxes(selectedGroupIDs = []) {
         input.value = group.id;
         input.checked = selectedSet.has(group.id);
         label.querySelector("span").textContent = group.name;
-        label.querySelector("small").textContent = group.id;
+        label.querySelector("small").textContent = S.groupKinds?.get(group.id) === "role" ? `${group.id} · ロール` : group.id;
         host.append(label);
     }
     if (!groups.length) {
@@ -537,8 +619,10 @@ const split = (x) =>
 
 function renderUserGroups(groupIDs) {
     const selected = new Set(groupIDs || []);
-    for (const option of $("editgroups").options) option.selected = selected.has(option.value);
+    for (const option of [...$("editgroups").options, ...$("editroles").options]) option.selected = selected.has(option.value);
 }
+// selectedUserGroups joins a user form's two selects: groups and roles.
+const selectedUserGroups = (prefix) => [...selectedGroups(`${prefix}groups`), ...selectedGroups(`${prefix}roles`)];
 
 function editUser(u, row) {
     window.MinihubAdmin?.selected("users", u.id);
@@ -582,7 +666,7 @@ $("one").onsubmit = (e) => {
                 email: $("newemail").value.trim(),
                 password: $("newpw").value,
                 role: $("newrole").value,
-                groups: selectedGroups("newgroups"),
+                groups: selectedUserGroups("new"),
             },
         ],
         e.target,
@@ -632,12 +716,12 @@ $("editUser").onsubmit = async (e) => {
                     }),
                 },
             );
-        const groups = idDelta(S.editingUserGroups, new Set(selectedGroups("editgroups")));
+        const groups = idDelta(S.editingUserGroups, new Set(selectedUserGroups("edit")));
         for (const groupID of groups.add)
             await api(`/api/groups/${encodeURIComponent(groupID)}/members`, { method: "PATCH", body: { add: [id], remove: [] } });
         for (const groupID of groups.remove)
             await api(`/api/groups/${encodeURIComponent(groupID)}/members`, { method: "PATCH", body: { add: [], remove: [id] } });
-        if (groups.add.length || groups.remove.length) updated.groups = selectedGroups("editgroups");
+        if (groups.add.length || groups.remove.length) updated.groups = selectedUserGroups("edit");
         await listUsers();
         S.directory.clear();
         if (updated.id === S.me.id) {

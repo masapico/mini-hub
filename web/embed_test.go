@@ -781,29 +781,22 @@ func TestMentionNavigationTemporarilyHighlightsTargetMessage(t *testing.T) {
 	}
 }
 
-func TestApplicationIncludesCollapsibleChannelInfoAndAdminMenu(t *testing.T) {
+func TestApplicationIncludesCollapsibleChannelInfoAndAdminLink(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
 	page := request(t, handler, "/").Body.String()
-	adminLinks := []string{`/admin#users"`, `/admin#groups"`, `/admin#channels"`, `/admin#ai"`, `/admin#webhooks"`, `/admin#apps"`}
-	previousPosition := -1
-	for _, link := range adminLinks {
-		position := strings.Index(page, link)
-		if position < 0 || position <= previousPosition {
-			t.Fatalf("admin menu links are not ordered as %v", adminLinks)
-		}
-		previousPosition = position
+	if !strings.Contains(page, `<a href="/admin" class="sidebar-link-btn hidden" id="adminLink" target="minihub-admin">`) {
+		t.Fatal("application page does not link to the admin page in one reusable tab")
 	}
-	if !strings.Contains(page, `target="minihub-admin"`) {
-		t.Fatal("admin menu links do not reuse one admin tab")
+	for _, removed := range []string{`id="adminToggle"`, `id="adminActions"`, `class="admin-menu`, `/admin#users"`} {
+		if strings.Contains(page, removed) {
+			t.Fatalf("application page still carries the admin accordion %q", removed)
+		}
 	}
 	for _, expected := range []string{
 		`id="channelInfoToggle"`,
 		`aria-controls="channelInfoPanel"`,
 		`id="channelInfoPanel"`,
 		`class="right offcanvas offcanvas-end"`,
-		`id="adminToggle"`,
-		`aria-controls="adminActions"`,
-		`id="adminActions"`,
 	} {
 		if !strings.Contains(page, expected) {
 			t.Fatalf("application page does not contain collapsible UI hook %q", expected)
@@ -816,12 +809,11 @@ func TestApplicationIncludesCollapsibleChannelInfoAndAdminMenu(t *testing.T) {
 		`minihub:ui:${S.me?.id || "anonymous"}:${name}`,
 		`bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show()`,
 		`channelInfoPanel.addEventListener("hidden.bs.offcanvas"`,
-		`setAdminMenuCollapsed(`,
 		`readUIPreference("channel-info-collapsed")`,
-		`readUIPreference("admin-menu-collapsed")`,
+		`$("adminLink").classList.toggle("hidden", me.role !== "admin")`,
 	} {
 		if !strings.Contains(script, expected) {
-			t.Fatalf("application script does not contain collapsible UI behavior %q", expected)
+			t.Fatalf("application script does not contain expected UI behavior %q", expected)
 		}
 	}
 
@@ -829,8 +821,6 @@ func TestApplicationIncludesCollapsibleChannelInfoAndAdminMenu(t *testing.T) {
 	for _, expected := range []string{
 		`.app.channel-info-collapsed`,
 		`--bs-offcanvas-width: min(320px, calc(100vw - 24px))`,
-		`.admin-menu.collapsed .admin-toggle svg`,
-		`.admin-toggle:focus-visible`,
 	} {
 		if !strings.Contains(stylesheet, expected) {
 			t.Fatalf("application stylesheet does not contain collapsible UI rule %q", expected)
@@ -901,9 +891,12 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`id="groupMembers"`,
 		`id="groupCandidates"`,
 		`id="deleteGroup"`,
-		`id="editgroups" class="form-select dads-select group-select" multiple`,
-		`id="gkind"`,
-		`id="groupKind"`,
+		`id="editgroups" class="form-select dads-select group-select" data-group-kind="" multiple`,
+		`id="editroles" class="form-select dads-select group-select" data-group-kind="role" multiple`,
+		`id="newroles" class="form-select dads-select group-select" data-group-kind="role" multiple`,
+		`<a href="#roles" data-pane-link="roles">`,
+		`id="changeGroupKind"`,
+		`id="groupAppsSection"`,
 		`id="newemail" type="email"`,
 		`id="editemail" type="email"`,
 	} {
@@ -917,16 +910,34 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`changeManagedGroupMembers(add, remove)`,
 		`window.confirm(message)`,
 		`renderUserGroups(u.groups)`,
-		`kind: $("groupKind").value`,
+		`kind: S.groupKindFilter,`,
+		`const selectedUserGroups = (prefix) =>`,
+		`api("/api/admin/oidc-clients")`,
 		`email: $("editemail").value.trim()`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("group manager script does not contain %q", expected)
 		}
 	}
+	// The kind is chosen by the menu (グループ or アプリ権限), not by a select.
+	for _, removed := range []string{`id="gkind"`, `id="groupKind"`} {
+		if strings.Contains(page, removed) {
+			t.Fatalf("group manager page still carries the kind select %q", removed)
+		}
+	}
+	pageScript := request(t, handler, "/js/admin-page.js").Body.String()
+	for _, expected := range []string{
+		`const panes = ["users", "groups", "roles",`,
+		`const kind = select.dataset.groupKind || "";`,
+		`history.replaceState(null, "", hashFor(pane, id));`,
+	} {
+		if !strings.Contains(pageScript, expected) {
+			t.Fatalf("admin page script does not contain %q", expected)
+		}
+	}
 	// Group membership is changed through the group members API, never by
 	// rewriting the user record.
-	if strings.Contains(script, `groups: selectedGroups("editgroups")`) || !strings.Contains(script, `/members`) {
+	if strings.Contains(script, `groups: selectedGroups("editgroups")`) || strings.Contains(script, `groups: selectedUserGroups("edit")`) || !strings.Contains(script, `/members`) {
 		t.Fatal("user editor must change groups through /api/groups/{id}/members")
 	}
 	if management := request(t, handler, "/js/channel-management.js").Body.String(); !strings.Contains(management, `S.groupKinds?.get(id) !== "role"`) {

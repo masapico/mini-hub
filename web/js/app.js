@@ -2030,14 +2030,6 @@ function setDesktopChannelInfoCollapsed(collapsed, persist = true) {
     if (persist) saveUIPreference("channel-info-collapsed", collapsed);
 }
 
-function setAdminMenuCollapsed(collapsed, persist = true) {
-    $("admin").classList.toggle("collapsed", collapsed);
-    $("adminActions").classList.toggle("hidden", collapsed);
-    $("adminToggle").setAttribute("aria-expanded", String(!collapsed));
-    $("adminToggle").title = `管理者メニューを${collapsed ? "開く" : "閉じる"}`;
-    if (persist) saveUIPreference("admin-menu-collapsed", collapsed);
-}
-
 function setChannelSectionCollapsed(type, collapsed, persist = true) {
     const toggle = $(`${type}Toggle`),
         list = $(type),
@@ -2144,10 +2136,6 @@ $("channelInfoClose").onclick = () => {
     }
     bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).hide();
 };
-$("adminToggle").onclick = () =>
-    setAdminMenuCollapsed(
-        $("adminToggle").getAttribute("aria-expanded") === "true",
-    );
 for (const type of ["public", "private"])
     $(`${type}Toggle`).onclick = () =>
         setChannelSectionCollapsed(
@@ -2173,7 +2161,7 @@ setup = function (me) {
     S.csrf = me.csrfToken;
     $("me").textContent = me.name;
     $("avatar").textContent = ini(me.name);
-    $("admin").classList.toggle("hidden", me.role !== "admin");
+    $("adminLink").classList.toggle("hidden", me.role !== "admin");
     renderAppLinks(me.apps || []);
     $("changePassword").classList.toggle(
         "hidden",
@@ -2183,11 +2171,6 @@ setup = function (me) {
         readUIPreference("channel-info-collapsed"),
         false,
     );
-    if (me.role === "admin")
-        setAdminMenuCollapsed(
-            readUIPreference("admin-menu-collapsed"),
-            false,
-        );
     for (const type of ["public", "private"])
         setChannelSectionCollapsed(
             type,

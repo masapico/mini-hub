@@ -52,7 +52,9 @@ async function assertModalFits(page, modalID) {
                 ? route.fulfill({ json: { id: 'u000', name: '管理者', role: 'admin', csrfToken: 'csrf' } })
                 : route.fulfill({ status: 503, json: { error: 'fixture bootstrap' } });
             if (p === '/api/groups') return route.fulfill({ json: [{ id: 'sales', name: '営業' }, { id: 'dev', name: '開発' }, { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role' }] });
-            if (['/api/users', '/api/users/directory', '/api/admin/webhooks', '/api/admin/oidc-clients'].includes(p)) return route.fulfill({ json: [] });
+            if (['/api/users', '/api/users/directory', '/api/admin/webhooks'].includes(p)) return route.fulfill({ json: [] });
+            if (p === '/api/admin/oidc-clients') return route.fulfill({ json: [{ id: 'duckhrns', name: 'duckhrns', allowedGroups: ['hrns-admin'] }] });
+            if (p === '/api/groups/hrns-admin') return route.fulfill({ json: { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role', members: [], channels: [] } });
             if (p === '/api/channels/general/members') {
                 posted = request.postDataJSON();
                 if (failSave) return route.fulfill({ status: 500, json: { error: '保存失敗テスト' } });
@@ -203,7 +205,24 @@ async function assertModalFits(page, modalID) {
         await admin.goto('http://chat.test/admin#groups');
         await admin.locator('#pane-groups').waitFor({ state: 'visible' });
         assert.equal(await admin.locator('[data-pane-link="groups"]').getAttribute('aria-current'), 'page');
-        assert((await admin.locator('#groupList').innerText()).includes('hrns-admin · 役割'));
+        // Organization groups and roles (アプリ権限) are listed under separate menus.
+        let groupList = await admin.locator('#groupList').innerText();
+        assert(groupList.includes('営業') && !groupList.includes('hrns-admin'), groupList);
+        await admin.locator('[data-pane-link="roles"]').click();
+        await admin.waitForFunction(() => $('groupModalTitle').textContent === 'アプリ権限');
+        assert(await admin.locator('#pane-groups').isVisible());
+        assert.equal(await admin.locator('[data-pane-link="roles"]').getAttribute('aria-current'), 'page');
+        groupList = await admin.locator('#groupList').innerText();
+        assert(groupList.includes('hrns-admin') && !groupList.includes('営業'), groupList);
+        assert.equal(await admin.locator('#newGroup').innerText(), 'ロールを作成');
+        // A role linked under the groups menu opens under アプリ権限, with the apps it signs in to.
+        await admin.evaluate(() => { location.hash = '#groups/hrns-admin'; });
+        await admin.waitForFunction(() => location.hash === '#roles/hrns-admin' && !$('groupDetail').classList.contains('hidden'));
+        assert(await admin.locator('#groupChannelsSection').isHidden());
+        await admin.waitForFunction(() => $('groupApps').textContent.includes('duckhrns'));
+        assert.equal(await admin.locator('#changeGroupKind').innerText(), '所属グループに変更');
+        await admin.locator('[data-pane-link="groups"]').click();
+        await admin.waitForFunction(() => $('groupModalTitle').textContent === 'グループ');
         await admin.locator('[data-pane-link="ai"]').click();
         await admin.locator('#pane-ai').waitFor({ state: 'visible' });
         await admin.goBack();
@@ -211,7 +230,8 @@ async function assertModalFits(page, modalID) {
         assert(await admin.locator('#pane-ai').isHidden());
         await admin.locator('[data-pane-link="users"]').click();
         await admin.locator('#pane-users').waitFor({ state: 'visible' });
-        assert.equal(await admin.locator('#editgroups option').count(), 3);
+        assert.equal(await admin.locator('#editgroups option').count(), 2);
+        assert.deepEqual(await admin.locator('#editroles option').evaluateAll(options => options.map(option => option.value)), ['hrns-admin']);
         await admin.evaluate(() => {
             const longID = 'a'.repeat(64), longName = '長い表示名'.repeat(20);
             const user = document.createElement('button');

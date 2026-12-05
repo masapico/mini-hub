@@ -232,10 +232,10 @@ body {
 .channel-section-toggle {
     display: flex;
     width: 100%;
-    min-height: 34px;
+    min-height: 30px;
     align-items: center;
     gap: 7px;
-    padding: 7px 12px 5px;
+    padding: 5px 12px 4px;
     border: 0;
     background: transparent;
     text-align: left;
@@ -1056,78 +1056,6 @@ body {
     --bs-btn-active-bg: #0f172a;
     --bs-btn-active-border-color: #0f172a;
 }
-.admin-menu {
-    padding: 9px 12px 11px;
-    border-top: 1px solid #edf0ed;
-    background: #fafbfa;
-}
-.admin-toggle {
-    display: flex;
-    width: 100%;
-    min-height: 30px;
-    align-items: center;
-    justify-content: space-between;
-    margin: 0 0 7px;
-    padding: 3px 2px;
-    border: 0;
-    background: transparent;
-    color: #475569;
-    font-size: var(--fs-xs);
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    cursor: pointer;
-}
-.admin-toggle svg {
-    width: 14px;
-    height: 14px;
-    transition: transform 0.15s ease;
-}
-.admin-menu.collapsed .admin-toggle {
-    margin-bottom: 0;
-}
-.admin-menu.collapsed .admin-toggle svg {
-    transform: rotate(-90deg);
-}
-.admin-label {
-    display: block;
-    margin-bottom: 7px;
-    color: #64748b;
-    font-size: var(--fs-xs);
-    font-weight: 800;
-    letter-spacing: 0.08em;
-}
-.admin-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-}
-.admin-button {
-    min-width: 0;
-    padding: 7px 5px;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    background: #fff;
-    color: #334155;
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    cursor: pointer;
-}
-a.admin-button {
-    display: block;
-    text-align: center;
-    text-decoration: none;
-}
-.admin-actions-hint {
-    grid-column: 1 / -1;
-    margin: 0 0 2px;
-    color: #64748b;
-    font-size: var(--fs-xs);
-}
-.admin-button:hover {
-    border-color: var(--control-line);
-    background: var(--surface-hover);
-    color: #1e293b;
-}
 .channel-manager {
     height: calc(100% - 78px);
     display: grid;
@@ -1476,6 +1404,12 @@ label.channel-membership-row { cursor: pointer; }
 }
 .group-name-row input {
     flex: 1;
+}
+.group-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
 }
 .group-section {
     margin-top: 24px;
@@ -1940,7 +1874,6 @@ label.channel-membership-row { cursor: pointer; }
 .role,
 .time,
 .seq,
-.admin-label,
 .user-count,
 .user-copy small,
 .user-empty,
@@ -1954,7 +1887,6 @@ label.channel-membership-row { cursor: pointer; }
 .mention-option small {
     color: var(--muted);
 }
-.admin-menu,
 .mention-search {
     border-color: var(--line);
     background: var(--surface-subtle);
@@ -1984,8 +1916,6 @@ label.channel-membership-row { cursor: pointer; }
 .btn:focus-visible,
 .iconbtn:focus-visible,
 .fmt:focus-visible,
-.admin-toggle:focus-visible,
-.admin-button:focus-visible,
 .schedule-message-link:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
