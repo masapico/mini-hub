@@ -9,6 +9,8 @@
 # Keep local configuration private; publish only the sample.
 /*.json
 !/minihub.sample.json
+/dev/local-proxy/*.json
+!/dev/local-proxy/*.sample.json
 *.test
 
 .DS_Store

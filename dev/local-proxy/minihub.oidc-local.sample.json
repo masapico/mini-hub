@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "server": {
+    "listenAddress": "127.0.0.1:8080",
+    "basePath": "/hub",
+    "dataDir": ".tmp/oidc-local-data",
+    "secureCookie": false,
+    "sessionTTL": "12h",
+    "tls": {
+      "enabled": false,
+      "certFile": "",
+      "keyFile": ""
+    }
+  },
+  "ui": {
+    "workspaceTitle": "minihub (local proxy)",
+    "loginMessage": "ユーザーIDとパスワードを入力してください。"
+  },
+  "logging": {
+    "level": "debug"
+  },
+  "auth": {
+    "mode": "provider",
+    "provider": {
+      "issuer": "http://127.0.0.1:8088/hub",
+      "idTokenTTL": "5m",
+      "clients": [
+        {
+          "id": "localapp",
+          "name": "ローカル業務アプリ",
+          "secretHash": "REPLACE_WITH_HASH_FROM_oidc-client-secret",
+          "redirectUris": ["http://127.0.0.1:8088/app/auth/callback"],
+          "postLogoutRedirectUris": ["http://127.0.0.1:8088/app/"],
+          "launchUrl": "/app/",
+          "description": "リバースプロキシ経由のログイン連携の検証用"
+        }
+      ]
+    }
+  },
+  "initialAdmin": {
+    "id": "admin",
+    "name": "管理者",
+    "password": "Password1234"
+  }
+}

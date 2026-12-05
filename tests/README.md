@@ -39,6 +39,8 @@ go build -o /private/tmp/minihub-oidc ./cmd/minihub
 node tests/oidc-login-browser.mjs /private/tmp/minihub-oidc
 ```
 
+リバースプロキシ（nginx）の背後で実際の業務アプリとのログイン連携を手動で確認する場合、MacではAppleの `container` を使う手順を [dev/local-proxy/README.md](../dev/local-proxy/README.md) に記載しています。
+
 OpenID Foundationの適合性テスト（conformance suite）は自動化していません。実施する場合は、スイートから到達できるURLを `issuer` にしたminihubを起動し、Basic OPとConfig OPのプロファイルを実行します。
 
 ## READMEの画面画像を更新する
