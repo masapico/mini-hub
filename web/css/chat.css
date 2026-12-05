@@ -175,6 +175,9 @@
 .channel-search-status { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .channel-search-status:not(:empty) { margin-top: 4px; }
 .sidebar-links { padding: 8px 12px; border-top: 1px solid #b9c8d8; display: flex; flex-direction: column; gap: 2px; }
+.sidebar-apps { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid #d3dde8; }
+.sidebar-apps.hidden { display: none; }
+.sidebar-apps-label { padding: 2px 8px; font-size: var(--fs-sm, .8125rem); font-weight: 600; color: var(--chat-muted, #475569); }
 .sidebar-links a,
 .sidebar-links button,
 .sidebar-link-btn {

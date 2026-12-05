@@ -221,6 +221,7 @@ let setup, loadChannels, select, render, catchup, realtime;
 async function loadGroups() {
     const groups = await api("/api/groups");
     S.groups = new Map(groups.map((group) => [group.id, group.name]));
+    S.groupKinds = new Map(groups.map((group) => [group.id, group.kind || ""]));
     document.querySelectorAll(".group-select").forEach((select) => {
         const selected = new Set(
             Array.from(select.selectedOptions, (option) => option.value),
@@ -333,6 +334,33 @@ function svgIcon(name) {
     use.setAttribute("href", Minihub.url(`/vendor/bootstrap-icons/bootstrap-icons.svg#${name}`));
     svg.append(use);
     return svg;
+}
+
+// Applications that sign in through minihub (OpenID Connect clients). Each
+// opens in its own named tab so chat stays connected and repeated clicks
+// reuse the application's tab.
+function renderAppLinks(apps) {
+    const box = $("appLinks");
+    box.querySelectorAll("a").forEach((link) => link.remove());
+    for (const app of apps) {
+        // Same rule as the server's launchUrl check: a local path, https, or
+        // http on a loopback host (development only).
+        if (!/^(\/(?![\/\\])|https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/)/.test(app.url || "")) continue;
+        const link = document.createElement("a"),
+            label = document.createElement("span"),
+            hint = document.createElement("span");
+        link.className = "sidebar-link-btn";
+        link.href = app.url;
+        link.target = `minihub-app-${app.id}`;
+        link.rel = "noopener";
+        if (app.description) link.title = app.description;
+        label.textContent = app.name;
+        hint.className = "visually-hidden";
+        hint.textContent = "（新しいタブで開く）";
+        link.append(svgIcon("box-arrow-up-right"), label, hint);
+        box.append(link);
+    }
+    box.classList.toggle("hidden", !box.querySelector("a"));
 }
 
 function fallbackCopyText(text) {
@@ -2146,6 +2174,7 @@ setup = function (me) {
     $("me").textContent = me.name;
     $("avatar").textContent = ini(me.name);
     $("admin").classList.toggle("hidden", me.role !== "admin");
+    renderAppLinks(me.apps || []);
     $("changePassword").classList.toggle(
         "hidden",
         !me.capabilities?.selfPasswordChange,
@@ -3477,3 +3506,78 @@ realtime = function () {
     socket.onerror = () => socket.close();
 };
 
+// Chat-side helpers shared with channel management (channel-management.js).
+function resetMemberSearch() {
+    $("memberSearch").value = "";
+}
+
+function renderChannelMembers() {
+    const members = S.channel?.effectiveMembers || [];
+    const query = $("memberSearch").value.trim().toLocaleLowerCase("ja-JP");
+    const displayName = (user) => user.name || S.directory.get(user.id) || user.id;
+    const visible = members.filter((user) => !query ||
+        displayName(user).toLocaleLowerCase("ja-JP").includes(query) ||
+        user.id.toLocaleLowerCase("ja-JP").includes(query));
+    visible.sort((a, b) => a.id.localeCompare(b.id));
+    $("memberCount").textContent = visible.length + " / " + members.length + " 名";
+    $("memberSearch").disabled = !S.channel;
+    const host = $("members");
+    host.replaceChildren();
+    for (const user of visible) {
+        const name = displayName(user), row = document.createElement("div");
+        row.className = "member";
+        row.innerHTML = '<span class="mini" aria-hidden="true"></span><span class="member-name"></span><span class="role"></span>';
+        row.children[0].textContent = ini(name);
+        row.children[1].textContent = name;
+        row.children[1].title = name;
+        const routes = user.direct ? ["個別参加"] : [];
+        for (const groupID of user.viaGroups || []) routes.push(S.groups.get(groupID) || groupID);
+        row.children[2].textContent = routes.join(" / ");
+        row.children[2].title = routes.join(" / ");
+        if (user.id === S.me?.id) {
+            const self = document.createElement("span");
+            self.className = "member-self";
+            self.textContent = "自分";
+            row.append(self);
+        }
+        host.append(row);
+    }
+    if (!visible.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = !S.channel ? "チャンネルを選択してください" :
+            members.length ? "該当する参加者はいません" : "参加者はいません";
+        host.append(empty);
+    }
+}
+$("memberSearch").addEventListener("input", renderChannelMembers);
+
+function clearSelectedChannel() {
+    closeMainMentionMenu();
+    if (typeof closeThread === "function") closeThread(false);
+    stopTyping();
+    S.channel = null;
+    if (typeof updateThreadControls === "function") updateThreadControls();
+    S.msgs = [];
+    $("title").textContent = "チャンネルを選択";
+    $("desc").textContent = "チャンネル一覧から選択してください";
+    $("info").textContent = "未選択";
+    resetMemberSearch();
+    renderChannelMembers();
+    $("messages").innerHTML = '<div class="muted">メッセージはここに表示されます</div>';
+    $("input").disabled = $("send").disabled = true;
+    $("join").classList.add("hidden");
+    $("channelMenu").classList.add("hidden");
+    $("manageCurrentChannel").classList.add("hidden");
+}
+
+async function reloadAIAccounts() {
+    S.aiAccounts = await api("/api/ai-accounts").catch((error) => {
+        note(`AI一覧を取得できません: ${error.message}`, true);
+        return [];
+    });
+    $("aiButton")?.classList.toggle("hidden", !S.aiAccounts.length);
+    $("threadAIButton")?.classList.toggle("hidden", !S.aiAccounts.length);
+    window.updateAICanvasAccounts?.();
+    return S.aiAccounts;
+}

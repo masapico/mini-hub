@@ -297,18 +297,33 @@ func TestDigitalAgencyDesignSystemIsEmbedded(t *testing.T) {
 		}
 	}
 
-	// Verify admin modals and polls use DADS classes
+	// The chat page keeps only the channel manager's and poll modals.
 	for _, expected := range []string{
-		`id="userModal"`,
-		`class="modal-content dads-card user-modal"`,
 		`id="channelManagementModal"`,
-		`id="aiModal"`,
 		`id="pollModal"`,
 		`class="form-control dads-input-text"`,
 		`dads-button--primary`,
 	} {
 		if !strings.Contains(appHTML, expected) {
 			t.Fatalf("app HTML missing DADS modal pattern %q", expected)
+		}
+	}
+	for _, removed := range []string{`id="userModal"`, `id="groupModal"`, `id="aiModal"`, `id="webhookModal"`, `id="channelModal"`, `/js/admin.js"`} {
+		if strings.Contains(appHTML, removed) {
+			t.Fatalf("app HTML still carries admin-only markup %q", removed)
+		}
+	}
+	adminHTML := request(t, handler, "/admin").Body.String()
+	for _, expected := range []string{
+		`/css/layers.css"`,
+		`/css/dads-tokens.css"`,
+		`id="pane-users"`,
+		`id="pane-ai"`,
+		`class="form-control dads-input-text"`,
+		`dads-button--primary`,
+	} {
+		if !strings.Contains(adminHTML, expected) {
+			t.Fatalf("admin HTML missing DADS pattern %q", expected)
 		}
 	}
 }
@@ -769,14 +784,17 @@ func TestMentionNavigationTemporarilyHighlightsTargetMessage(t *testing.T) {
 func TestApplicationIncludesCollapsibleChannelInfoAndAdminMenu(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
 	page := request(t, handler, "/").Body.String()
-	adminActionIDs := []string{`id="groups"`, `id="users"`, `id="addChannel"`, `id="manageChannels"`}
+	adminLinks := []string{`/admin#users"`, `/admin#groups"`, `/admin#channels"`, `/admin#ai"`, `/admin#webhooks"`, `/admin#apps"`}
 	previousPosition := -1
-	for _, id := range adminActionIDs {
-		position := strings.Index(page, id)
+	for _, link := range adminLinks {
+		position := strings.Index(page, link)
 		if position < 0 || position <= previousPosition {
-			t.Fatalf("admin actions are not ordered from top-left to bottom-right as %v", adminActionIDs)
+			t.Fatalf("admin menu links are not ordered as %v", adminLinks)
 		}
 		previousPosition = position
+	}
+	if !strings.Contains(page, `target="minihub-admin"`) {
+		t.Fatal("admin menu links do not reuse one admin tab")
 	}
 	for _, expected := range []string{
 		`id="channelInfoToggle"`,
@@ -876,15 +894,18 @@ func TestMentionMenuUsesEffectiveChannelMembers(t *testing.T) {
 
 func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
-	page := request(t, handler, "/").Body.String()
+	page := request(t, handler, "/admin").Body.String()
 	for _, expected := range []string{
-		`class="modal-body p-0 group-manager"`,
+		`class="admin-pane-body group-manager"`,
 		`id="groupSearch"`,
 		`id="groupMembers"`,
 		`id="groupCandidates"`,
 		`id="deleteGroup"`,
-		`id="editgroups" class="readonly-groups"`,
-		`所属グループの変更はグループ管理から行ってください。`,
+		`id="editgroups" class="form-select dads-select group-select" multiple`,
+		`id="gkind"`,
+		`id="groupKind"`,
+		`id="newemail" type="email"`,
+		`id="editemail" type="email"`,
 	} {
 		if !strings.Contains(page, expected) {
 			t.Fatalf("group manager page does not contain %q", expected)
@@ -895,28 +916,42 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`method: "PATCH"`,
 		`changeManagedGroupMembers(add, remove)`,
 		`window.confirm(message)`,
-		`renderReadOnlyGroups(u.groups)`,
+		`renderUserGroups(u.groups)`,
+		`kind: $("groupKind").value`,
+		`email: $("editemail").value.trim()`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("group manager script does not contain %q", expected)
 		}
 	}
-	if strings.Contains(script, `groups: selectedGroups("editgroups")`) {
-		t.Fatal("user editor still submits group membership changes")
+	// Group membership is changed through the group members API, never by
+	// rewriting the user record.
+	if strings.Contains(script, `groups: selectedGroups("editgroups")`) || !strings.Contains(script, `/members`) {
+		t.Fatal("user editor must change groups through /api/groups/{id}/members")
+	}
+	if management := request(t, handler, "/js/channel-management.js").Body.String(); !strings.Contains(management, `S.groupKinds?.get(id) !== "role"`) {
+		t.Fatal("channel group candidates include role groups")
 	}
 }
 
 func TestChannelManagerUIIncludesDelegationAndArchiveControls(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
+	membershipIDs := []string{`id="channelMembershipPanel"`, `id="channelMembershipSearch"`, `id="channelMembershipSort"`, `data-membership-tab="members"`, `data-membership-tab="groups"`, `data-membership-tab="managers"`, `id="archiveChannel"`, `id="restoreChannel"`}
 	page := request(t, handler, "/").Body.String()
-	for _, expected := range []string{`id="manageChannels"`, `id="manageCurrentChannel"`, `id="channelManagementModal"`, `id="channelMembershipPanel"`, `id="channelMembershipSearch"`, `id="channelMembershipSort"`, `data-membership-tab="members"`, `data-membership-tab="groups"`, `data-membership-tab="managers"`, `id="archiveChannel"`, `id="restoreChannel"`} {
+	for _, expected := range append([]string{`id="manageCurrentChannel"`, `id="channelManagementModal"`, `/js/channel-management.js"`}, membershipIDs...) {
 		if !strings.Contains(page, expected) {
 			t.Fatalf("channel manager page does not contain %q", expected)
 		}
 	}
-	adminScript := request(t, handler, "/js/admin.js").Body.String()
+	adminPage := request(t, handler, "/admin").Body.String()
+	for _, expected := range append([]string{`id="pane-channels"`, `id="addChannel"`, `/js/channel-management.js"`}, membershipIDs...) {
+		if !strings.Contains(adminPage, expected) {
+			t.Fatalf("admin channel pane does not contain %q", expected)
+		}
+	}
+	managementScript := request(t, handler, "/js/channel-management.js").Body.String()
 	for _, expected := range []string{`management=true`, `/members`, `addManagers`, `clearSelectedChannel()`} {
-		if !strings.Contains(adminScript, expected) {
+		if !strings.Contains(managementScript, expected) {
 			t.Fatalf("channel manager script does not contain %q", expected)
 		}
 	}
@@ -1008,7 +1043,7 @@ func TestMarkedVendorScriptIsServed(t *testing.T) {
 
 func TestAdminMenuRequiredBadgesAndAILoadingStates(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
-	page := request(t, handler, "/").Body.String()
+	page := request(t, handler, "/admin").Body.String()
 
 	// Verify required badges on admin menu forms
 	for _, want := range []string{
@@ -1019,7 +1054,7 @@ func TestAdminMenuRequiredBadgesAndAILoadingStates(t *testing.T) {
 		`for="newid">ID<span class="badge-required"`,
 		`for="newname">表示名<span class="badge-required"`,
 		`for="newpw">初期パスワード（8文字以上）<span class="badge-required"`,
-		`for="bulktext">タブ区切り: ID ⇥ 表示名 ⇥ パスワード ⇥ 権限 ⇥ グループ<span class="badge-required"`,
+		`for="bulktext">タブ区切り: ID ⇥ 表示名 ⇥ パスワード ⇥ 権限 ⇥ グループ ⇥ メール<span class="badge-required"`,
 		`for="editname">表示名<span class="badge-required"`,
 		`for="gid">グループID<span class="badge-required"`,
 		`for="gname">表示名<span class="badge-required"`,
@@ -1070,10 +1105,9 @@ func request(t *testing.T, handler http.Handler, path string) *httptest.Response
 }
 
 func TestWebhookAdminUIEmbedded(t *testing.T) {
-	html := request(t, Handler(testAuthenticator(true)), "/").Body.String()
+	html := request(t, Handler(testAuthenticator(true)), "/admin").Body.String()
 	for _, expected := range []string{
-		`id="webhookSettings"`,
-		`id="webhookModal"`,
+		`id="pane-webhooks"`,
 		`id="webhookSearch"`,
 		`id="webhookCreatedNotice"`,
 		`id="copyWebhookURL"`,
@@ -1081,7 +1115,7 @@ func TestWebhookAdminUIEmbedded(t *testing.T) {
 		`id="copyWebhookPowershell"`,
 	} {
 		if !strings.Contains(html, expected) {
-			t.Fatalf("index HTML does not contain expected webhook element %q", expected)
+			t.Fatalf("admin HTML does not contain expected webhook element %q", expected)
 		}
 	}
 
@@ -1240,5 +1274,29 @@ func TestToastContainerPositioning(t *testing.T) {
 		if strings.Contains(body, `top-0 end-0`) {
 			t.Fatalf("page %s still contains old top-right toast positioning class", tc.path)
 		}
+	}
+}
+
+func TestAdminPageIsServedOnlyToAdministrators(t *testing.T) {
+	if recorder := request(t, Handler(testAuthenticator(false), Options{BasePath: "/hub"}), "/admin"); recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/hub/login?next=%2Fhub%2Fadmin" {
+		t.Fatalf("unauthenticated status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+	var checked string
+	notAdmin := Options{BasePath: "/hub", IsAdmin: func(_ *http.Request, userID string) bool { checked = userID; return false }}
+	if recorder := request(t, Handler(testAuthenticator(true), notAdmin), "/admin"); recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/hub/" || checked == "" {
+		t.Fatalf("non-admin status=%d location=%q checked=%q", recorder.Code, recorder.Header().Get("Location"), checked)
+	}
+	admin := Options{IsAdmin: func(*http.Request, string) bool { return true }}
+	recorder := request(t, Handler(testAuthenticator(true), admin), "/admin")
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `id="pane-apps"`) || !strings.Contains(recorder.Body.String(), `/js/admin-page.js"`) {
+		t.Fatalf("admin status=%d", recorder.Code)
+	}
+	if recorder := request(t, Handler(testAuthenticator(true), admin), "/admin.html"); recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/admin" {
+		t.Fatalf("admin.html status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+	post := httptest.NewRecorder()
+	Handler(testAuthenticator(true), admin).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/admin", nil))
+	if post.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /admin status=%d", post.Code)
 	}
 }

@@ -55,13 +55,76 @@ type API struct {
 	service *service.Service
 	auth    Authenticator
 	logger  *slog.Logger
+	apps    func(groups []string) []AppLink
+	clients func() []OIDCClientView
 }
 
-func New(svc *service.Service, auth Authenticator, logger *slog.Logger) http.Handler {
+// auditedRequest reports whether a request changes users, groups or admin
+// settings. Such requests are logged with the actor, path (IDs only) and
+// outcome; bodies are never logged because they can carry passwords.
+func auditedRequest(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return false
+	}
+	p := r.URL.Path
+	return p == "/api/users" || strings.HasPrefix(p, "/api/users/") ||
+		p == "/api/groups" || strings.HasPrefix(p, "/api/groups/") ||
+		strings.HasPrefix(p, "/api/admin/")
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(status int) {
+	s.status = status
+	s.ResponseWriter.WriteHeader(status)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// AppLink is an application in the "アプリ" menu (an OpenID Connect client).
+type AppLink struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url"`
+}
+
+type Option func(*API)
+
+// WithApps lists the applications a person with the given groups may open.
+func WithApps(apps func(groups []string) []AppLink) Option {
+	return func(a *API) { a.apps = apps }
+}
+
+// OIDCClientView is a registered OpenID Connect client as the admin page
+// shows it. It never carries the secret hash.
+type OIDCClientView struct {
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	Description            string   `json:"description,omitempty"`
+	LaunchURL              string   `json:"launchUrl,omitempty"`
+	RedirectURIs           []string `json:"redirectUris"`
+	PostLogoutRedirectURIs []string `json:"postLogoutRedirectUris,omitempty"`
+	AllowedGroups          []string `json:"allowedGroups,omitempty"`
+}
+
+// WithOIDCClients lists the configured clients for administrators.
+func WithOIDCClients(clients func() []OIDCClientView) Option {
+	return func(a *API) { a.clients = clients }
+}
+
+func New(svc *service.Service, auth Authenticator, logger *slog.Logger, options ...Option) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &API{service: svc, auth: auth, logger: logger}
+	a := &API{service: svc, auth: auth, logger: logger}
+	for _, option := range options {
+		option(a)
+	}
+	return a
 }
 
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -89,9 +152,17 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				a.writeError(w, err)
 				return
 			}
+			a.logger.Info("audit: logout", "actorId", userID)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+	}
+	if auditedRequest(r) {
+		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		w = recorder
+		defer func() {
+			a.logger.Info("audit: admin request", "actorId", userID, "method", r.Method, "path", r.URL.Path, "status", recorder.status)
+		}()
 	}
 
 	path := strings.Trim(r.URL.Path, "/")
@@ -235,6 +306,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			a.methodNotAllowed(w, http.MethodGet, http.MethodPost)
 		}
+		return
+	}
+	if len(parts) == 3 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "oidc-clients" {
+		if r.Method != http.MethodGet {
+			a.methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		a.listOIDCClients(w, r, userID)
 		return
 	}
 	if len(parts) == 4 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "ai-accounts" && parts[3] != "" {
@@ -528,13 +607,14 @@ func (a *API) listGroups(w http.ResponseWriter, r *http.Request, userID string) 
 
 func (a *API) createGroup(w http.ResponseWriter, r *http.Request, actorID string) {
 	var input struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID   string           `json:"id"`
+		Name string           `json:"name"`
+		Kind domain.GroupKind `json:"kind"`
 	}
 	if !a.decode(w, r, &input) {
 		return
 	}
-	group, err := a.service.CreateGroup(r.Context(), actorID, domain.Group{ID: input.ID, Name: input.Name})
+	group, err := a.service.CreateGroup(r.Context(), actorID, domain.Group{ID: input.ID, Name: input.Name, Kind: input.Kind})
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -553,12 +633,13 @@ func (a *API) getGroup(w http.ResponseWriter, r *http.Request, actorID, groupID 
 
 func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, actorID, groupID string) {
 	var input struct {
-		Name string `json:"name"`
+		Name string            `json:"name"`
+		Kind *domain.GroupKind `json:"kind"`
 	}
 	if !a.decode(w, r, &input) {
 		return
 	}
-	group, err := a.service.UpdateGroup(r.Context(), actorID, groupID, input.Name)
+	group, err := a.service.UpdateGroup(r.Context(), actorID, groupID, input.Name, input.Kind)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -596,6 +677,7 @@ func (a *API) createUsers(w http.ResponseWriter, r *http.Request, actorID string
 			ID       string      `json:"id"`
 			Name     string      `json:"name"`
 			Password string      `json:"password"`
+			Email    string      `json:"email"`
 			Groups   []string    `json:"groups"`
 			Role     domain.Role `json:"role"`
 		} `json:"users"`
@@ -605,7 +687,7 @@ func (a *API) createUsers(w http.ResponseWriter, r *http.Request, actorID string
 	}
 	items := make([]service.NewUser, len(input.Users))
 	for i, user := range input.Users {
-		items[i] = service.NewUser{ID: user.ID, Name: user.Name, Password: user.Password, Groups: user.Groups, Role: user.Role}
+		items[i] = service.NewUser{ID: user.ID, Name: user.Name, Password: user.Password, Email: user.Email, Groups: user.Groups, Role: user.Role}
 	}
 	users, err := a.service.CreateUsers(r.Context(), actorID, items)
 	if err != nil {
@@ -623,6 +705,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, actorID, userID
 	var input struct {
 		Name     string      `json:"name"`
 		Password string      `json:"password"`
+		Email    *string     `json:"email"`
 		Groups   *[]string   `json:"groups"`
 		Role     domain.Role `json:"role"`
 		Enabled  bool        `json:"enabled"`
@@ -630,7 +713,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, actorID, userID
 	if !a.decode(w, r, &input) {
 		return
 	}
-	update := service.UpdateUser{Name: input.Name, Password: input.Password, Role: input.Role, Enabled: input.Enabled}
+	update := service.UpdateUser{Name: input.Name, Password: input.Password, Email: input.Email, Role: input.Role, Enabled: input.Enabled}
 	if input.Groups != nil {
 		update.Groups = *input.Groups
 		update.GroupsProvided = true
@@ -646,19 +729,23 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, actorID, userID
 type userResponse struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
+	Email        string        `json:"email,omitempty"`
 	Groups       []string      `json:"groups,omitempty"`
 	Role         domain.Role   `json:"role"`
 	Enabled      bool          `json:"enabled"`
 	CSRFToken    string        `json:"csrfToken,omitempty"`
 	Capabilities *capabilities `json:"capabilities,omitempty"`
+	Apps         []AppLink     `json:"apps,omitempty"`
 }
 
 type capabilities struct {
 	SelfPasswordChange bool `json:"selfPasswordChange"`
 }
 
+// userView is used only for the admin user list and the caller's own
+// profile, so including the optional email address is safe here.
 func userView(user *domain.User, csrf string) userResponse {
-	return userResponse{ID: user.ID, Name: user.Name, Groups: user.Groups, Role: user.Role, Enabled: user.Enabled, CSRFToken: csrf}
+	return userResponse{ID: user.ID, Name: user.Name, Email: user.Email, Groups: user.Groups, Role: user.Role, Enabled: user.Enabled, CSRFToken: csrf}
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -675,6 +762,9 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, csrf, err := sessionAuth.Login(w, r, input.UserID, input.Password)
+	if err != nil {
+		a.logLoginFailure(r, input.UserID, err)
+	}
 	if errors.Is(err, auth.ErrRateLimited) {
 		a.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "ログイン試行回数が多すぎます。しばらく待ってから、もう一度お試しください"})
 		return
@@ -683,6 +773,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		a.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "ユーザーIDまたはパスワードが正しくありません"})
 		return
 	}
+	a.logger.Info("audit: login", "actorId", userID, "remoteAddr", r.RemoteAddr)
 	user, err := a.service.Me(r.Context(), userID)
 	if err != nil {
 		a.writeError(w, err)
@@ -690,7 +781,25 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	view := userView(user, csrf)
 	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
+	if a.apps != nil {
+		view.Apps = a.apps(user.Groups)
+	}
 	a.writeJSON(w, http.StatusOK, view)
+}
+
+// logLoginFailure records a failed login. The typed user ID is logged only
+// when it names an existing account, because people sometimes type their
+// password into the ID field.
+func (a *API) logLoginFailure(r *http.Request, typedID string, err error) {
+	reason := "invalid credentials"
+	if errors.Is(err, auth.ErrRateLimited) {
+		reason = "rate limited"
+	}
+	if _, lookupErr := a.service.Me(r.Context(), typedID); lookupErr == nil {
+		a.logger.Warn("audit: login failed", "userId", typedID, "remoteAddr", r.RemoteAddr, "reason", reason)
+		return
+	}
+	a.logger.Warn("audit: login failed", "remoteAddr", r.RemoteAddr, "reason", reason)
 }
 
 func (a *API) me(w http.ResponseWriter, r *http.Request, userID string) {
@@ -705,6 +814,9 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, userID string) {
 	}
 	view := userView(user, csrf)
 	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
+	if a.apps != nil {
+		view.Apps = a.apps(user.Groups)
+	}
 	a.writeJSON(w, http.StatusOK, view)
 }
 
@@ -730,6 +842,7 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request, userID stri
 		a.writeError(w, err)
 		return
 	}
+	a.logger.Info("audit: password changed by user", "actorId", userID)
 	a.service.PasswordChanged(userID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1316,3 +1429,15 @@ func (a *API) adminAIUsage(w http.ResponseWriter, r *http.Request, userID string
 	a.writeJSON(w, http.StatusOK, summary)
 }
 
+
+func (a *API) listOIDCClients(w http.ResponseWriter, r *http.Request, userID string) {
+	if err := a.service.RequireAdmin(r.Context(), userID); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	clients := []OIDCClientView{}
+	if a.clients != nil {
+		clients = append(clients, a.clients()...)
+	}
+	a.writeJSON(w, http.StatusOK, clients)
+}

@@ -104,4 +104,6 @@ type Storage interface {
 	SaveWebhook(context.Context, *domain.Webhook) error
 	DeleteWebhook(context.Context, string) error
 	TouchWebhookUsed(context.Context, string, time.Time) error
+	ListOIDCKeys(context.Context) ([]domain.OIDCKey, error)
+	SaveOIDCKey(context.Context, *domain.OIDCKey) error
 }

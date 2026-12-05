@@ -5,6 +5,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
+async function assertModalFits(page, modalID) {
+    await page.evaluate(id => new Promise(resolve => {
+        const modal = $(id);
+        modal.addEventListener('shown.bs.modal', resolve, { once: true });
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+    }), modalID);
+    await page.locator(`#${modalID}`).waitFor({ state: 'visible' });
+    for (const [width, zoom] of [[1440, 1], [1024, 1], [900, 1], [768, 1], [1024, 1.25]]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.evaluate(value => { document.documentElement.style.zoom = String(value); }, zoom);
+        const layout = await page.locator(`#${modalID}`).evaluate(modal => {
+            const dialog = modal.querySelector('.modal-dialog').getBoundingClientRect();
+            const content = modal.querySelector('.user-modal').getBoundingClientRect();
+            const body = modal.querySelector('.modal-body');
+            return {
+                insideDialog: content.left >= dialog.left - 1 && content.right <= dialog.right + 1,
+                insideViewport: content.left >= 0 && content.right <= innerWidth,
+                bodyOverflow: body.scrollWidth > body.clientWidth + 1,
+            };
+        });
+        assert(layout.insideDialog && layout.insideViewport && !layout.bodyOverflow, `${modalID} at ${width}px, ${zoom * 100}%: ${JSON.stringify(layout)}`);
+    }
+    await page.evaluate(() => { document.documentElement.style.zoom = ''; });
+    await page.evaluate(id => bootstrap.Modal.getOrCreateInstance($(id)).hide(), modalID);
+    await page.locator(`#${modalID}`).waitFor({ state: 'hidden' });
+}
+
 (async () => {
     const browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}) });
     try {
@@ -16,10 +43,16 @@ const assert = require('node:assert/strict');
         let detail = { id: 'general', name: '全社連絡', type: 'public', members: ['u000', 'u499'], managers: ['u000'], groups: ['sales'], users, effectiveMembers: [], capabilities: { manageSettings: true, manageMembers: true, archive: true, restore: false } };
         let failSave = false, posted;
         const creations = [];
-        await page.route('http://chat.test/**', async route => {
+        const serve = async route => {
             const request = route.request(), p = new URL(request.url()).pathname;
+            const fromAdmin = (request.headers().referer || '').includes('/admin');
             if (request.method() === 'POST' && ['/api/channels', '/api/groups', '/api/users', '/api/admin/ai-accounts'].includes(p)) creations.push(p);
-            if (p === '/api/me') return route.fulfill({ status: 503, json: { error: 'fixture bootstrap' } });
+            // The chat page is driven by hand; the admin page boots as an administrator.
+            if (p === '/api/me') return fromAdmin
+                ? route.fulfill({ json: { id: 'u000', name: '管理者', role: 'admin', csrfToken: 'csrf' } })
+                : route.fulfill({ status: 503, json: { error: 'fixture bootstrap' } });
+            if (p === '/api/groups') return route.fulfill({ json: [{ id: 'sales', name: '営業' }, { id: 'dev', name: '開発' }, { id: 'hrns-admin', name: 'duckhrns管理', kind: 'role' }] });
+            if (['/api/users', '/api/users/directory', '/api/admin/webhooks', '/api/admin/oidc-clients'].includes(p)) return route.fulfill({ json: [] });
             if (p === '/api/channels/general/members') {
                 posted = request.postDataJSON();
                 if (failSave) return route.fulfill({ status: 500, json: { error: '保存失敗テスト' } });
@@ -32,11 +65,13 @@ const assert = require('node:assert/strict');
             if (p === '/api/channels') return route.fulfill({ json: detail.managers.includes('u000') ? [detail] : [] });
             if (p === '/api/ai-accounts' || p === '/api/admin/ai-accounts') return route.fulfill({ json: [] });
             if (p.startsWith('/api/')) return route.fulfill({ json: {} });
-            const file = path.join(__dirname, '..', 'web', p === '/' ? 'index.html' : p);
+            const pageFile = { '/': 'index.html', '/admin': 'admin.html' }[p];
+            const file = path.join(__dirname, '..', 'web', pageFile || p);
             let body = fs.readFileSync(file);
-            if (p === '/') body = Buffer.from(body.toString().replaceAll('{{.BasePath}}', '').replaceAll('{{.WorkspaceTitle}}', 'minihub').replaceAll('{{.NetworkPathMode}}', 'copy'));
+            if (pageFile) body = Buffer.from(body.toString().replaceAll('{{.BasePath}}', '').replaceAll('{{.WorkspaceTitle}}', 'minihub').replaceAll('{{.NetworkPathMode}}', 'copy'));
             await route.fulfill({ body, contentType: p.endsWith('.css') ? 'text/css' : p.endsWith('.js') ? 'text/javascript' : p.endsWith('.svg') ? 'image/svg+xml' : 'text/html' });
-        });
+        };
+        await page.route('http://chat.test/**', serve);
         await page.goto('http://chat.test/');
         await page.evaluate(async () => {
             S.me = { id: 'u000', name: '管理者', role: 'admin' };
@@ -63,6 +98,12 @@ const assert = require('node:assert/strict');
         assert.equal(await rows.count(), 4);
         await page.locator('#channelTabGroups').click();
         assert.equal(await rows.count(), 1);
+        // Role groups are never offered as channel groups.
+        await page.evaluate(() => { S.groupKinds = new Map([['dev', 'role']]); });
+        await page.locator('#addChannelMembers').click();
+        assert.equal(await rows.count(), 0);
+        await page.locator('#cancelChannelCandidates').click();
+        await page.evaluate(() => { S.groupKinds = new Map(); });
         await page.locator('#channelTabManagers').click();
         assert(await rows.first().getByRole('button').isDisabled());
         await page.locator('#addChannelMembers').click();
@@ -140,53 +181,12 @@ const assert = require('node:assert/strict');
         await page.locator('#channelManagementModal').waitFor({ state: 'hidden' });
         await page.evaluate(() => {
             const longID = 'a'.repeat(64), longName = '長い表示名'.repeat(20);
-            const user = document.createElement('button');
-            user.className = 'user';
-            user.innerHTML = '<span class="user-avatar">長</span><span class="user-copy"><b></b><small></small></span><span class="user-role">管理者</span>';
-            user.querySelector('b').textContent = longName;
-            user.querySelector('small').textContent = longID;
-            $('userList').append(user);
-            $('one').classList.add('hidden');
-            $('editUser').classList.remove('hidden');
-            const chip = document.createElement('span');
-            chip.className = 'readonly-group';
-            chip.textContent = longID;
-            $('editgroups').replaceChildren(chip);
-            $('groupEmpty').classList.add('hidden');
-            $('groupDetail').classList.remove('hidden');
-            $('groupDetailTitle').textContent = longName;
-            $('groupDetailID').textContent = longID;
             $('channelManagementEmpty').classList.add('hidden');
             $('channelManagementDetail').classList.remove('hidden');
             $('managedChannelTitle').textContent = longName;
             $('managedChannelID').textContent = longID;
         });
-        for (const modalID of ['userModal', 'groupModal', 'channelManagementModal']) {
-            await page.evaluate(id => new Promise(resolve => {
-                const modal = $(id);
-                modal.addEventListener('shown.bs.modal', resolve, { once: true });
-                bootstrap.Modal.getOrCreateInstance(modal).show();
-            }), modalID);
-            await page.locator(`#${modalID}`).waitFor({ state: 'visible' });
-            for (const [width, zoom] of [[1440, 1], [1024, 1], [900, 1], [768, 1], [1024, 1.25]]) {
-                await page.setViewportSize({ width, height: 900 });
-                await page.evaluate(value => { document.documentElement.style.zoom = String(value); }, zoom);
-                const layout = await page.locator(`#${modalID}`).evaluate(modal => {
-                    const dialog = modal.querySelector('.modal-dialog').getBoundingClientRect();
-                    const content = modal.querySelector('.user-modal').getBoundingClientRect();
-                    const body = modal.querySelector('.modal-body');
-                    return {
-                        insideDialog: content.left >= dialog.left - 1 && content.right <= dialog.right + 1,
-                        insideViewport: content.left >= 0 && content.right <= innerWidth,
-                        bodyOverflow: body.scrollWidth > body.clientWidth + 1,
-                    };
-                });
-                assert(layout.insideDialog && layout.insideViewport && !layout.bodyOverflow, `${modalID} at ${width}px, ${zoom * 100}%: ${JSON.stringify(layout)}`);
-            }
-            await page.evaluate(() => { document.documentElement.style.zoom = ''; });
-            await page.evaluate(id => bootstrap.Modal.getOrCreateInstance($(id)).hide(), modalID);
-            await page.locator(`#${modalID}`).waitFor({ state: 'hidden' });
-        }
+        await assertModalFits(page, 'channelManagementModal');
         await page.locator('#changePassword').evaluate(button => button.classList.remove('hidden'));
         const profileButtons = await page.locator('.profile-main').evaluate(profile => {
             const password = profile.querySelector('#changePassword').getBoundingClientRect();
@@ -195,22 +195,71 @@ const assert = require('node:assert/strict');
         });
         assert.deepEqual(profileButtons.password, profileButtons.logout);
         assert(profileButtons.inside);
+
+        // Admin page: hash routes, Back, long content and ID checks.
+        const admin = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        admin.on('pageerror', error => errors.push(error.message));
+        await admin.route('http://chat.test/**', serve);
+        await admin.goto('http://chat.test/admin#groups');
+        await admin.locator('#pane-groups').waitFor({ state: 'visible' });
+        assert.equal(await admin.locator('[data-pane-link="groups"]').getAttribute('aria-current'), 'page');
+        assert((await admin.locator('#groupList').innerText()).includes('hrns-admin · 役割'));
+        await admin.locator('[data-pane-link="ai"]').click();
+        await admin.locator('#pane-ai').waitFor({ state: 'visible' });
+        await admin.goBack();
+        await admin.locator('#pane-groups').waitFor({ state: 'visible' });
+        assert(await admin.locator('#pane-ai').isHidden());
+        await admin.locator('[data-pane-link="users"]').click();
+        await admin.locator('#pane-users').waitFor({ state: 'visible' });
+        assert.equal(await admin.locator('#editgroups option').count(), 3);
+        await admin.evaluate(() => {
+            const longID = 'a'.repeat(64), longName = '長い表示名'.repeat(20);
+            const user = document.createElement('button');
+            user.className = 'user';
+            user.innerHTML = '<span class="user-avatar">長</span><span class="user-copy"><b></b><small></small></span><span class="user-role">管理者</span>';
+            user.querySelector('b').textContent = longName;
+            user.querySelector('small').textContent = longID;
+            $('userList').append(user);
+            $('one').classList.add('hidden');
+            $('editUser').classList.remove('hidden');
+            const option = document.createElement('option');
+            option.textContent = longName;
+            $('editgroups').append(option);
+            $('groupEmpty').classList.add('hidden');
+            $('groupDetail').classList.remove('hidden');
+            $('groupDetailTitle').textContent = longName;
+            $('groupDetailID').textContent = longID;
+        });
+        for (const pane of ['users', 'groups', 'channels']) {
+            await admin.evaluate(name => { location.hash = name; }, pane);
+            await admin.locator(`#pane-${pane}`).waitFor({ state: 'visible' });
+            for (const [width, zoom] of [[1440, 1], [1024, 1], [900, 1], [768, 1], [360, 1], [1024, 1.25]]) {
+                await admin.setViewportSize({ width, height: 900 });
+                await admin.evaluate(value => { document.documentElement.style.zoom = String(value); }, zoom);
+                const layout = await admin.evaluate(name => {
+                    const pane = document.getElementById(`pane-${name}`).getBoundingClientRect();
+                    return { pageOverflow: document.documentElement.scrollWidth > innerWidth + 1, insideViewport: pane.left >= 0 && pane.right <= innerWidth + 1 };
+                }, pane);
+                assert(!layout.pageOverflow && layout.insideViewport, `admin ${pane} at ${width}px, ${zoom * 100}%: ${JSON.stringify(layout)}`);
+                if (process.env.SCREENSHOT_DIR && zoom === 1) await admin.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, `admin-${pane}-${width}.png`) });
+            }
+            await admin.evaluate(() => { document.documentElement.style.zoom = ''; });
+        }
         // A full-width character in an ID is shown while typing and blocks the request.
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await page.locator('#addChannel').evaluate(button => button.classList.remove('hidden'));
-        await page.evaluate(() => bootstrap.Modal.getOrCreateInstance($('channelModal')).show());
-        await page.locator('#channelModal').waitFor({ state: 'visible' });
-        await page.locator('#cname').fill('全角テスト');
-        await page.locator('#cid').fill('s_00４012z');
-        assert((await page.locator('#cidError').innerText()).startsWith('5文字目の「４」は使用できません（全角文字です）'));
-        await page.locator('#createChannelSubmit').click();
-        await page.locator('#cid').fill('s_004012z');
-        assert(await page.locator('#cidError').isHidden());
-        assert(await page.locator('#cid').evaluate(input => input.checkValidity()));
-        await page.evaluate(() => bootstrap.Modal.getOrCreateInstance($('channelModal')).hide());
-        await page.locator('#channelModal').waitFor({ state: 'hidden' });
+        await admin.setViewportSize({ width: 1440, height: 900 });
+        await admin.locator('#addChannel').click();
+        await admin.locator('#channelCreatePanel').waitFor({ state: 'visible' });
+        await admin.locator('#cname').fill('全角テスト');
+        await admin.locator('#cid').fill('s_00４012z');
+        assert((await admin.locator('#cidError').innerText()).startsWith('5文字目の「４」は使用できません（全角文字です）'));
+        await admin.locator('#createChannelSubmit').click();
+        await admin.locator('#cid').fill('s_004012z');
+        assert(await admin.locator('#cidError').isHidden());
+        assert(await admin.locator('#cid').evaluate(input => input.checkValidity()));
+        await admin.locator('#cancelChannelCreate').click();
+        assert(await admin.locator('#channelCreatePanel').isHidden());
         for (const [field, form] of [['gid', 'groupForm'], ['aiID', 'aiForm'], ['newid', 'one']]) {
-            const state = await page.evaluate(([field, form]) => {
+            const state = await admin.evaluate(([field, form]) => {
                 const input = $(field);
                 input.disabled = false;
                 input.value = 'ａbc';
@@ -225,13 +274,13 @@ const assert = require('node:assert/strict');
             assert(state.message.startsWith('1文字目の「ａ」は使用できません（全角文字です）'), field);
             assert(state.fixed && state.cleared, field);
         }
-        await page.evaluate(() => {
+        await admin.evaluate(() => {
             $('bulktext').value = 'u1\t佐藤\tpassword-0001\nｕ2\t鈴木\tpassword-0002';
             $('bulk').requestSubmit();
         });
-        await page.waitForFunction(() => document.body.innerText.includes('2行目: 1文字目の「ｕ」は使用できません'));
+        await admin.waitForFunction(() => document.body.innerText.includes('2行目: 1文字目の「ｕ」は使用できません'));
         assert.deepEqual(creations, []);
         assert.deepEqual(errors, []);
-        console.log('Channel management browser scenarios passed (500 users; desktop/mobile; draft/save/delegation).');
+        console.log('Channel management browser scenarios passed (500 users; desktop/mobile; draft/save/delegation; admin page).');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

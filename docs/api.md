@@ -2,10 +2,11 @@
 
 [開発・保守資料一覧](README.md) / [設計仕様](../DESIGN.md)
 
-`minihub` は、メッセージハブとして3種類のインターフェースを提供します。
+`minihub` は、メッセージハブとして4種類のインターフェースを提供します。
 1. **ブラウザクライアント向けAPI**: CookieセッションおよびCSRFトークンによる認証を伴う、チャンネル・メッセージ・スレッド・投票等の操作API
 2. **外部システム連携用 Incoming Webhook API**: トークン認証とレート制限を備えた、外部システム（監視・CI/CD・バッチ）からのメッセージ投稿API
 3. **リアルタイム通知 WebSocket API**: 接続クライアントへ軽量な更新通知イベントを即時配信するAPI
+4. **OpenID Connect**: `auth.mode` が `provider` のとき、業務アプリがminihubのユーザーでログインするためのエンドポイント
 
 本書のAPIパスはドメイン直下での公開を基準に記載します。`server.basePath: "/hub"` の場合は各パスの先頭に `/hub` を付け、以下の `base_url` は `https://myhost.com/hub` のように指定します。WebSocketも `/hub/api/realtime` です。
 
@@ -46,6 +47,13 @@ rm -f "$cookie_jar"
 | `GET` | `/api/users` | ユーザー一覧（管理者のみ） |
 | `POST` | `/api/users` | ユーザー登録（管理者のみ） |
 | `PUT` | `/api/users/{id}` | ユーザー設定変更（管理者のみ） |
+| `GET` | `/api/users/directory` | ユーザーの表示名一覧 |
+| `GET` | `/api/groups` | グループ一覧 |
+| `POST` | `/api/groups` | グループ作成（管理者のみ） |
+| `GET` | `/api/groups/{id}` | グループ詳細（所属ユーザーと割当チャンネル、管理者のみ） |
+| `PUT` | `/api/groups/{id}` | 表示名・種別の変更（管理者のみ） |
+| `DELETE` | `/api/groups/{id}` | グループ削除（管理者のみ） |
+| `PATCH` | `/api/groups/{id}/members` | 所属ユーザーの差分更新（管理者のみ） |
 | `GET` | `/api/groups/directory` | チャンネル割当用グループ一覧 |
 | `GET` | `/api/channels` | 閲覧可能チャネル一覧 |
 | `GET` | `/api/channels/read-statuses` | 閲覧可能な全チャネルの既読・未読状態 |
@@ -96,9 +104,22 @@ rm -f "$cookie_jar"
 | `PUT` | `/api/admin/webhooks/{id}` | Webhook更新（管理者のみ） |
 | `POST` | `/api/admin/webhooks/{id}/regenerate` | Webhookトークン再生成（管理者のみ） |
 | `DELETE` | `/api/admin/webhooks/{id}` | Webhook削除（管理者のみ） |
+| `GET` | `/api/admin/oidc-clients` | 連携アプリ（OpenID Connectクライアント）の設定一覧（管理者のみ。シークレットのハッシュは含まない。`local` モードでは空配列） |
 | `POST` | `/api/webhooks/{id}/{token}` | Webhookメッセージ投稿（URL認証） |
 | `POST` | `/api/webhooks/{id}` | Webhookメッセージ投稿（ヘッダー認証） |
 | `GET` | `/api/realtime` | WebSocketリアルタイム通知 |
+
+## ユーザーとグループ
+
+ユーザーの登録（`POST /api/users` の `users[]`）と変更（`PUT /api/users/{id}`）は任意の `email` を受け付けます。空文字列で未設定にでき、変更時に省略すると現在の値を保ちます。形式はメールアドレスのみ（表示名付きは不可）、254バイト以内です。
+
+グループの作成と変更は任意の `kind` を受け付けます。省略または `""` は所属グループ、`"role"` は役割グループです。役割グループはチャンネルの参加グループに指定できず（`400`）、`@group:` メンションの宛先にもなりません。チャンネルに割り当て中のグループを `"role"` に変更することはできません。
+
+`GET /api/me` は、OpenID Provider が有効なとき、ログインユーザーが使える連携アプリを `apps` に返します。対象は `launchUrl` を持ち、`allowedGroups` を満たすクライアントです。0件のときは `apps` を省略します。
+
+```json
+{"id":"u0012","name":"山田太郎","groups":["shuno"],"role":"user","apps":[{"id":"hrns","name":"duckhrns","description":"SOP に沿った業務データ処理","url":"/hrns/"}]}
+```
 
 ## 認可とチャンネル管理
 
@@ -173,3 +194,21 @@ APIは `GET /api/schedules?period=upcoming|past|all` で期間を選べ、省略
 ```
 
 Webhookごとに1秒あたり5リクエスト、1分あたり60リクエストのレート制限が適用され、超過時は `429 Too Many Requests` を返します。
+
+## OpenID Connect
+
+`auth.mode` が `provider` のときだけ登録されます。`local` では404です。パスはベースパス配下で、`issuer` を起点とします。
+
+| メソッド | パス | 用途 |
+|---|---|---|
+| `GET` | `/.well-known/openid-configuration` | Discovery |
+| `GET` | `/oidc/keys` | 署名鍵（JWKS、ES256） |
+| `GET`／`POST` | `/oidc/authorize` | 認可（`response_type=code`、PKCE `S256` 必須） |
+| `POST` | `/oidc/token` | トークン（`grant_type=authorization_code` のみ、`client_secret_basic`／`client_secret_post`） |
+| `GET`／`POST` | `/oidc/userinfo` | UserInfo（Bearerアクセストークン） |
+| `POST` | `/oidc/introspect` | トークンの検査（クライアント認証） |
+| `POST` | `/oidc/revoke` | アクセストークンの失効 |
+| `GET`／`POST` | `/oidc/end_session` | RP-Initiated Logout（`id_token_hint` 必須） |
+| `GET` | `/oidc/login?authRequestID={id}` | ログイン画面との接続（ブラウザ専用。RPが直接呼ぶものではない） |
+
+スコープは `openid`、`profile`、`email`、`groups` です。クレームと動作の詳細は[設計仕様](../DESIGN.md#27-認証モードとopenid-provider)を参照してください。エラーは仕様どおりRPの `redirect_uri` へ返します（`login_required`、`access_denied` など）。登録されていない `redirect_uri` の場合は転送せず、minihubのエラー画面を表示します。

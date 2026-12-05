@@ -9,6 +9,7 @@ erDiagram
     USER {
         string id PK
         string name
+        string email
         string role
         bool enabled
         json groups
@@ -16,6 +17,7 @@ erDiagram
     GROUP {
         string id PK
         string name
+        string kind
     }
     CHANNEL {
         string id PK
@@ -138,6 +140,10 @@ erDiagram
         text id PK
         json data
     }
+    oidc_keys {
+        text id PK
+        json data
+    }
     schedules {
         text id PK
         json data
@@ -251,13 +257,31 @@ erDiagram
     channels ||--o{ withdrawals : "channel_id"
 ```
 
-図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`schedules`・`polls`・`ai_accounts`・`webhooks` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
+図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`schedules`・`polls`・`ai_accounts`・`webhooks`・`oidc_keys` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
 
-`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と回答イベント表は履歴、`reactions` はリアクションの現在状態を持ちます。SQLiteスキーマは現行の `PRAGMA user_version=8` です。
+`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と回答イベント表は履歴、`reactions` はリアクションの現在状態を持ちます。SQLiteスキーマは現行の `PRAGMA user_version=9` です。
 
 ## 保存構成（SQLite）
 
-永続化は組み込みSQLite（`dataDir/minuhub.db`）に一本化されています。`storage.json` に `"sqlite"` を記録し、`.minihub.lock` でプロセス排他制御を行います。メッセージ、既読状態、リアクション、アンケート、予定調整、AIアカウント設定、Incoming Webhook設定の全データがSQLiteのリレーショナルテーブルに保持されます。
+永続化は組み込みSQLite（`dataDir/minuhub.db`）に一本化されています。`storage.json` に `"sqlite"` を記録し、`.minihub.lock` でプロセス排他制御を行います。メッセージ、既読状態、リアクション、アンケート、予定調整、AIアカウント設定、Incoming Webhook設定、OpenID Providerの署名鍵の全データがSQLiteのリレーショナルテーブルに保持されます。
+
+## ユーザー・グループ・セッションの任意項目
+
+- **`users.data.email`**（任意）: メールアドレス。持たない利用者は省略します。OpenID Providerの `email` クレームに使い、一意性は求めません。
+- **`groups.data.kind`**（任意）: 省略は所属グループ、`"role"` は役割グループ。役割グループはチャンネル割当とメンションの対象外です。
+- **`sessions.data.createdAt`**（任意）: ログイン時刻。OpenID Providerの `auth_time`、`prompt=login`、`max_age` の判定に使います。省略された既存セッションは有効期限から推定します。
+
+いずれも省略可能なJSON項目のため、既存データの移行は不要です。
+
+## OpenID Providerの署名鍵（`oidc_keys`）
+
+スキーマv9で追加したテーブルで、1行が1つの署名鍵です。`id` は鍵ID（`kid`）、`data` は次のJSONです。
+
+```json
+{"version":1,"id":"<kid>","alg":"ES256","privateKeyPkcs8":"<Base64>","createdAt":"<RFC3339日時>"}
+```
+
+引退した鍵は `retiredAt` を持ち、引退後24時間はJWKSに残ります。秘密鍵を含むため、DBとそのバックアップは機密情報として扱います。
 
 メッセージの添付ファイルメタデータ（`messages.attachments` 列）には、ファイルID・ファイル名・サイズのみがJSON配列として保存され、サーバーホスト内には実体ファイルは保持されません。
 

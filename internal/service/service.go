@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"regexp"
 	"sort"
@@ -42,16 +43,55 @@ const MinPasswordRunes = 8
 
 type NewUser struct {
 	ID, Name, Password string
-	Groups             []string
-	Role               domain.Role
+	// Email is optional: users inside a closed network often have none.
+	Email  string
+	Groups []string
+	Role   domain.Role
 }
 
 type UpdateUser struct {
 	Name, Password string
+	// Email nil keeps the stored address; a pointer to "" clears it.
+	Email          *string
 	Groups         []string
 	GroupsProvided bool
 	Role           domain.Role
 	Enabled        bool
+}
+
+const maxEmailBytes = 254
+
+// normalizeEmail accepts an empty address or a single bare address such as
+// "taro@example.lg.jp". It does not check that the mailbox exists.
+func normalizeEmail(email string) (string, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return "", nil
+	}
+	if len(email) > maxEmailBytes {
+		return "", fmt.Errorf("%w: メールアドレスは%dバイト以内にしてください", ErrInvalid, maxEmailBytes)
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Name != "" || addr.Address != email {
+		return "", fmt.Errorf("%w: メールアドレスの形式が正しくありません（例: taro@example.lg.jp）", ErrInvalid)
+	}
+	return email, nil
+}
+
+func validGroupKind(kind domain.GroupKind) bool {
+	return kind == domain.GroupOrg || kind == domain.GroupRole
+}
+
+// requireOrgGroup rejects unknown groups and role groups for channel assignment.
+func (s *Service) requireOrgGroup(ctx context.Context, id string) error {
+	group, err := s.storage.GetGroup(ctx, id)
+	if err != nil {
+		return fmt.Errorf("%w: グループ %q は存在しません", ErrInvalid, id)
+	}
+	if group.Kind == domain.GroupRole {
+		return fmt.Errorf("%w: グループ %q は役割グループのため、チャンネルに割り当てられません", ErrInvalid, id)
+	}
+	return nil
 }
 
 type GroupMember struct {
@@ -215,6 +255,18 @@ func (s *Service) user(ctx context.Context, id string) (*domain.User, error) {
 	return user, nil
 }
 
+// RequireAdmin returns ErrForbidden unless actorID is an enabled administrator.
+func (s *Service) RequireAdmin(ctx context.Context, actorID string) error {
+	actor, err := s.user(ctx, actorID)
+	if err != nil {
+		return err
+	}
+	if actor.Role != domain.RoleAdmin {
+		return ErrForbidden
+	}
+	return nil
+}
+
 func (s *Service) Me(ctx context.Context, userID string) (*domain.User, error) {
 	return s.user(ctx, userID)
 }
@@ -304,6 +356,9 @@ func (s *Service) CreateGroup(ctx context.Context, actorID string, group domain.
 	if !validUserID.MatchString(group.ID) || group.Name == "" || utf8.RuneCountInString(group.Name) > 100 {
 		return nil, fmt.Errorf("%w: グループには半角英数字のIDと100文字以内の名前が必要です", ErrInvalid)
 	}
+	if !validGroupKind(group.Kind) {
+		return nil, fmt.Errorf("%w: グループの種別には所属（空）または role を指定してください", ErrInvalid)
+	}
 	if _, err := s.storage.GetGroup(ctx, group.ID); err == nil {
 		return nil, ErrConflict
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -316,7 +371,9 @@ func (s *Service) CreateGroup(ctx context.Context, actorID string, group domain.
 	return &group, nil
 }
 
-func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string) (*domain.Group, error) {
+// UpdateGroup renames a group and, when kind is non-nil, changes its kind.
+// A group assigned to channels cannot become a role group.
+func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string, kind *domain.GroupKind) (*domain.Group, error) {
 	actor, err := s.user(ctx, actorID)
 	if err != nil {
 		return nil, err
@@ -338,6 +395,23 @@ func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string
 		return nil, err
 	}
 	group.Name = name
+	if kind != nil {
+		if !validGroupKind(*kind) {
+			return nil, fmt.Errorf("%w: グループの種別には所属（空）または role を指定してください", ErrInvalid)
+		}
+		if *kind == domain.GroupRole && group.Kind != domain.GroupRole {
+			channels, err := s.storage.ListChannels(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, channel := range channels {
+				if member(channel.Groups, groupID) {
+					return nil, fmt.Errorf("%w: チャンネル %q に割り当てられているため、役割グループに変更できません。先にチャンネルから外してください", ErrInvalid, channel.Name)
+				}
+			}
+		}
+		group.Kind = *kind
+	}
 	if err := s.storage.SaveGroup(ctx, group); err != nil {
 		return nil, err
 	}
@@ -572,6 +646,10 @@ func (s *Service) CreateUsers(ctx context.Context, actorID string, inputs []NewU
 		if !validPassword(input.Password) {
 			return nil, fmt.Errorf("%w: ユーザー %q のパスワードは8文字以上72バイト以内にしてください", ErrInvalid, input.ID)
 		}
+		email, err := normalizeEmail(input.Email)
+		if err != nil {
+			return nil, fmt.Errorf("ユーザー %q: %w", input.ID, err)
+		}
 		for _, groupID := range unique(input.Groups) {
 			if _, err := s.storage.GetGroup(ctx, groupID); errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("%w: グループ %q は存在しません", ErrInvalid, groupID)
@@ -588,7 +666,7 @@ func (s *Service) CreateUsers(ctx context.Context, actorID string, inputs []NewU
 		if err != nil {
 			return nil, err
 		}
-		users[i] = domain.User{Version: domain.Version, ID: input.ID, Name: input.Name, Groups: unique(input.Groups), Role: input.Role, Enabled: true, PasswordHash: string(hash)}
+		users[i] = domain.User{Version: domain.Version, ID: input.ID, Name: input.Name, Email: email, Groups: unique(input.Groups), Role: input.Role, Enabled: true, PasswordHash: string(hash)}
 	}
 	for i := range users {
 		if err := s.storage.SaveUser(ctx, &users[i]); err != nil {
@@ -616,6 +694,12 @@ func (s *Service) UpdateUser(ctx context.Context, actorID, userID string, input 
 	}
 	if input.Password != "" && !validPassword(input.Password) {
 		return nil, fmt.Errorf("%w: パスワードは8文字以上72バイト以内にしてください", ErrInvalid)
+	}
+	var email string
+	if input.Email != nil {
+		if email, err = normalizeEmail(*input.Email); err != nil {
+			return nil, err
+		}
 	}
 
 	s.userMu.Lock()
@@ -645,6 +729,9 @@ func (s *Service) UpdateUser(ctx context.Context, actorID, userID string, input 
 	user.Name = input.Name
 	if input.GroupsProvided && !sameIDs(user.Groups, input.Groups) {
 		return nil, fmt.Errorf("%w: グループ所属はグループ管理画面から変更してください", ErrInvalid)
+	}
+	if input.Email != nil {
+		user.Email = email
 	}
 	user.Role = input.Role
 	user.Enabled = input.Enabled
@@ -780,8 +867,8 @@ func (s *Service) CreateChannel(ctx context.Context, actorID string, channel dom
 		}
 	}
 	for _, id := range channel.Groups {
-		if _, err := s.storage.GetGroup(ctx, id); err != nil {
-			return nil, fmt.Errorf("%w: グループ %q は存在しません", ErrInvalid, id)
+		if err := s.requireOrgGroup(ctx, id); err != nil {
+			return nil, err
 		}
 	}
 	for _, id := range channel.Managers {
@@ -947,9 +1034,9 @@ func (s *Service) ChangeChannelMembers(ctx context.Context, actorID, channelID s
 		}
 	}
 	for _, id := range changes.AddGroups {
-		if _, err := s.storage.GetGroup(ctx, id); err != nil {
+		if err := s.requireOrgGroup(ctx, id); err != nil {
 			lock.Unlock()
-			return nil, fmt.Errorf("%w: グループ %q は存在しません", ErrInvalid, id)
+			return nil, err
 		}
 	}
 	var addedUsers []string
@@ -1253,13 +1340,26 @@ func (s *Service) mentionRecipients(ctx context.Context, authorID, channelID, te
 	if err != nil {
 		return nil, err
 	}
+	groups, err := s.storage.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	roleGroups := map[string]bool{}
+	for _, group := range groups {
+		if group.Kind == domain.GroupRole {
+			roleGroups[group.ID] = true
+		}
+	}
 	wantedUsers, wantedGroups := map[string]bool{}, map[string]bool{}
 	for _, match := range mentionPattern.FindAllStringSubmatch(text, -1) {
 		if match[1] == "ai" {
 			continue
 		}
 		if match[1] == "group" {
-			wantedGroups[match[2]] = true
+			// Role groups describe application permissions, not people to notify.
+			if !roleGroups[match[2]] {
+				wantedGroups[match[2]] = true
+			}
 		} else {
 			wantedUsers[match[2]] = true
 		}

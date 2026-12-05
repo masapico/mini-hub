@@ -1112,6 +1112,17 @@ body {
     font-weight: 700;
     cursor: pointer;
 }
+a.admin-button {
+    display: block;
+    text-align: center;
+    text-decoration: none;
+}
+.admin-actions-hint {
+    grid-column: 1 / -1;
+    margin: 0 0 2px;
+    color: #64748b;
+    font-size: var(--fs-xs);
+}
 .admin-button:hover {
     border-color: var(--control-line);
     background: var(--surface-hover);
@@ -1563,6 +1574,14 @@ label.channel-membership-row { cursor: pointer; }
     color: var(--muted);
     line-height: 1.7;
     margin-bottom: 22px;
+}
+.login-card .login-destination {
+    margin: -12px 0 22px;
+    padding: 10px 12px;
+    border-left: 4px solid var(--accent, #2563eb);
+    border-radius: 4px;
+    background: #eef4fb;
+    line-height: 1.6;
 }
 .login-card input {
     height: 44px;

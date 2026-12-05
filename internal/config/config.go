@@ -20,6 +20,7 @@ type Config struct {
 	Notifications Notifications `json:"notifications"`
 	Retention     Retention     `json:"retention"`
 	Logging       Logging       `json:"logging"`
+	Auth          Auth          `json:"auth"`
 	InitialAdmin  *InitialAdmin `json:"initialAdmin,omitempty"`
 }
 type UI struct {

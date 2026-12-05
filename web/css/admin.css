@@ -1,0 +1,127 @@
+/* Admin page (/admin): a full-height shell with a side navigation and one
+   pane per admin area. The panes reuse the list/detail managers from app.css;
+   here they fill the viewport so only the list and detail columns scroll. */
+@layer app {
+    body.admin-page {
+        height: 100vh;
+        height: 100dvh;
+        margin: 0;
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        overflow: hidden;
+        background: var(--surface-muted, #f8fafc);
+    }
+    .admin-topbar {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 10px 20px;
+        border-bottom: 1px solid var(--line);
+        background: #fff;
+    }
+    .admin-topbar h1 {
+        margin: 0;
+        font-size: var(--fs-md, 1.05rem);
+        font-weight: 800;
+    }
+    .admin-topbar h1 .muted { display: inline; margin: 0; font-weight: 600; }
+    .admin-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        color: #334155;
+        font-size: var(--fs-xs);
+        font-weight: 700;
+        text-decoration: none;
+    }
+    .admin-back:hover { background: var(--surface-hover); color: #1e293b; }
+    .admin-back .bi, .admin-nav .bi { width: 1em; height: 1em; flex: none; }
+    .admin-me { margin-left: auto; color: #475569; font-size: var(--fs-xs); }
+    .admin-layout {
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr);
+    }
+    .admin-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 14px 10px;
+        border-right: 1px solid var(--line);
+        background: #fff;
+        overflow-y: auto;
+    }
+    .admin-nav a {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 12px;
+        border-radius: 7px;
+        color: #334155;
+        font-size: var(--fs-sm, 0.9rem);
+        font-weight: 700;
+        text-decoration: none;
+    }
+    .admin-nav a:hover { background: var(--surface-hover); color: #1e293b; }
+    .admin-nav a[aria-current="page"] {
+        background: var(--color-key-100, #e8f1fe);
+        color: var(--color-key-900, #002b80);
+    }
+    .admin-main { min-height: 0; overflow: hidden; background: #fff; }
+    .admin-pane {
+        height: 100%;
+        display: grid;
+        grid-template-rows: auto auto minmax(0, 1fr);
+    }
+    .admin-pane[hidden] { display: none; }
+    .admin-pane-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px 22px 12px;
+        border-bottom: 1px solid var(--line);
+    }
+    .admin-pane-head h2 { margin: 0 0 2px; font-size: var(--fs-lg, 1.2rem); font-weight: 800; }
+    .admin-pane-head p { font-size: var(--fs-xs); }
+    .admin-pane-head .btn { flex: none; white-space: nowrap; }
+    .admin-pane-body h3 { font-size: 1.15rem; font-weight: 800; }
+    /* The managers were sized for a modal with a title bar; here they take
+       the remaining pane height. */
+    .admin-pane-body.user-manager,
+    .admin-pane-body.group-manager,
+    .admin-pane-body.channel-manager { height: auto; min-height: 0; }
+    .admin-create-panel {
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--line);
+        background: var(--surface-muted, #f8fafc);
+        overflow-y: auto;
+        max-height: 50vh;
+    }
+    .admin-create-panel form { max-width: 720px; padding: 16px 18px; }
+    .admin-create-panel h3 { margin: 0 0 10px; font-size: var(--fs-md, 1rem); font-weight: 800; }
+    .admin-apps { padding: 18px 22px; overflow: auto; }
+    .admin-apps-table { font-size: var(--fs-xs); }
+    .admin-apps-table td { white-space: pre-line; overflow-wrap: anywhere; vertical-align: top; }
+    .admin-apps-table th { white-space: nowrap; }
+
+    @media (max-width: 860px) {
+        body.admin-page { height: auto; overflow: visible; }
+        .admin-layout { grid-template-columns: 1fr; }
+        .admin-nav {
+            flex-direction: row;
+            overflow-x: auto;
+            border-right: 0;
+            border-bottom: 1px solid var(--line);
+        }
+        .admin-nav a { white-space: nowrap; }
+        .admin-main { overflow: visible; }
+        .admin-pane { height: auto; }
+        .admin-pane-body.user-manager,
+        .admin-pane-body.group-manager,
+        .admin-pane-body.channel-manager { min-height: 70vh; }
+    }
+}

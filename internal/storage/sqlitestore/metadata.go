@@ -39,6 +39,21 @@ func (s *Store) SaveGroup(ctx context.Context, v *domain.Group) error {
 	return s.save(ctx, "groups", v.ID, v)
 }
 func (s *Store) DeleteGroup(ctx context.Context, id string) error { return s.remove(ctx, "groups", id) }
+func (s *Store) ListOIDCKeys(ctx context.Context) ([]domain.OIDCKey, error) {
+	return list[domain.OIDCKey](ctx, s, "oidc_keys")
+}
+func (s *Store) SaveOIDCKey(ctx context.Context, v *domain.OIDCKey) error {
+	if v == nil {
+		return errors.New("OIDCKey is required")
+	}
+	if len(v.PrivateKeyPKCS8) == 0 {
+		return errors.New("OIDCKey private key is required")
+	}
+	if v.Version == 0 {
+		v.Version = domain.Version
+	}
+	return s.save(ctx, "oidc_keys", v.ID, v)
+}
 func (s *Store) GetChannel(ctx context.Context, id string) (*domain.Channel, error) {
 	return get[domain.Channel](ctx, s, "channels", id)
 }

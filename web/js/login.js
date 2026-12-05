@@ -25,7 +25,7 @@ $("loginForm").addEventListener("submit", async (event) => {
         event.target.reset();
         $("pw").type = "password";
         const next = new URLSearchParams(location.search).get("next");
-        location.replace(Minihub.scheduleReturnURL(next));
+        location.replace(Minihub.loginReturnURL(next));
     } catch (error) {
         $("pw").value = "";
         $("pw").type = "password";

@@ -30,6 +30,17 @@ node tests/base-path-browser.cjs .tmp/minihub-base-path.exe
 
 ## ブラウザ検証
 
+### OpenID Provider
+
+`oidc-login-browser.mjs` は一時データの実サーバーを `auth.mode: "provider"` で起動し、スクリプト内の最小の業務アプリ（認可コード＋PKCE、`client_secret_basic`）とChromeで検証します。業務アプリを直接開いたときのログイン画面の行き先表示、ログイン後の復帰、IDトークンとUserInfoのクレーム（メールアドレスのない利用者に `email` が載らないこと）、「アプリ」メニュー、ログイン済みでのシングルサインオン、RP-Initiated Logout、`allowedGroups` 外の利用者への `access_denied`、管理APIとサーバーログにシークレットが出ないことを確認します。npmパッケージは不要です。`BROWSER_PATH` でChromium系ブラウザを指定できます。
+
+```bash
+go build -o /private/tmp/minihub-oidc ./cmd/minihub
+node tests/oidc-login-browser.mjs /private/tmp/minihub-oidc
+```
+
+OpenID Foundationの適合性テスト（conformance suite）は自動化していません。実施する場合は、スイートから到達できるURLを `issuer` にしたminihubを起動し、Basic OPとConfig OPのプロファイルを実行します。
+
 ## READMEの画面画像を更新する
 
 Node.js 24以降とChromium系ブラウザを使用します。npmパッケージのインストールは不要です。リポジトリのルートから実行してください。
@@ -62,7 +73,7 @@ go build -o /private/tmp/minihub-membership ./cmd/minihub
 node tests/channel-membership-browser.mjs /private/tmp/minihub-membership
 ```
 
-`channel-management.cjs` は Playwright の HTTP fixture を利用し、実サーバーや実データを変更せずにチャンネル管理画面を検証します。500ユーザー、検索・並べ替え、複数選択の保持、管理者の保護、保存失敗・再試行、権限移譲、アーカイブ、画面幅を確認します。
+`channel-management.cjs` は Playwright の HTTP fixture を利用し、実サーバーや実データを変更せずにチャンネル管理画面を検証します。チャット画面のモーダル（チャンネル管理者用）で、500ユーザー、検索・並べ替え、複数選択の保持、管理者の保護、保存失敗・再試行、権限移譲、アーカイブ、役割グループを候補に出さないこと、画面幅を確認します。管理画面 `/admin` では、ハッシュによる画面の切り替えと「戻る」、長い名前での各画面の幅、ID入力チェック、一括登録の検証を確認します。
 
 Playwright を利用できる環境でリポジトリのルートから実行してください。別の場所にインストール済みの場合は `NODE_PATH` にその `node_modules` を指定します。`BROWSER_PATH` は任意のChromium系ブラウザ実行ファイル、`SCREENSHOT_DIR` は任意のスクリーンショット出力先です。
 

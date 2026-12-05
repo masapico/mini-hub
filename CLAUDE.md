@@ -12,6 +12,7 @@ go test -race ./...                 # 並行処理に関わる変更で実行（
 node --test tests/urls.test.mjs     # URL生成・ログイン戻り先（追加ライブラリ不要）
 node --test tests/ai-canvas.test.mjs # AIキャンバスの送信会話（追加ライブラリ不要）
 node --test tests/id-validation.test.mjs # 管理画面のID入力チェック（追加ライブラリ不要）
+go run ./cmd/minihub oidc-client-secret  # OpenID Connectクライアントのシークレットとハッシュを生成
 ```
 
 ブラウザ検証（`tests/*.cjs`／`*.mjs`、Playwright＋Chromium系ブラウザ）、AI連携テスト、README画像の再撮影の手順は [tests/README.md](tests/README.md) を参照。UIを変更したら該当するブラウザ検証を実行する。
@@ -34,10 +35,11 @@ node --test tests/id-validation.test.mjs # 管理画面のID入力チェック�
 | `internal/httpapi/` | HTTP API、Webhookエンドポイント、リクエスト検証 |
 | `internal/realtime/` | WebSocket接続とイベント配信 |
 | `internal/auth/`、`internal/bootstrap/`、`internal/config/` | 認証、初期管理者、設定 |
-| `web/` | 埋め込みWeb UI（HTML/CSS/JS＋同梱Bootstrap、ビルド工程なし） |
+| `internal/oidcop/` | OpenID Provider（`zitadel/oidc` の `op.Storage` 実装、ログイン画面との接続、アプリメニュー） |
+| `web/` | 埋め込みWeb UI（HTML/CSS/JS＋同梱Bootstrap、ビルド工程なし）。チャット `index.html`、管理画面 `admin.html`（`/admin`）、共有のチャンネル管理 `js/channel-management.js` |
 | `tests/` | ブラウザ検証スクリプトと検証手順 |
 
-主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート・予定調整、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除。
+主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート・予定調整、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除、OpenID Provider（`auth.mode: "provider"`、同じホストの業務アプリへのSSOと「アプリ」メニュー）、別ページの管理画面 `/admin`。
 
 ## 守るべき制約
 
@@ -83,7 +85,8 @@ node --test tests/id-validation.test.mjs # 管理画面のID入力チェック�
 - IDを検証し、ユーザー入力がファイルシステムパスにならないようにする。メッセージ長とリクエストサイズを制限する。
 - 表示するメッセージ内容はエスケープ・サニタイズする（XSS対策）。
 - ファイル添付はAIメンション宛てのみ。サーバーにファイルを保存せず、OpenAI互換リクエストのBase64送信時にメモリ上で処理して即時破棄する。
-- 認証方式は業務ロジックから分離する（ローカル認証、リバースプロキシ／SSO、AD連携などに差し替え可能に）。
+- 認証方式は業務ロジックから分離する（ローカル認証、リバースプロキシ／SSO、AD連携などに差し替え可能に）。OpenID Providerは `internal/oidcop` に閉じ、`service` に依存させない。
+- OpenID Providerはプロトコル処理を手書きせず `zitadel/oidc` の `op` に任せる。PKCE `S256` 必須、`redirect_uri` 完全一致、認可コード1回限り60秒、リフレッシュトークンなし、`sub` はユーザーID。`email` は任意項目で、どの機能も依存させない。
 - 重要な管理操作はログに残す。秘密情報・認証情報・メッセージ本文はログに出さない（チャンネルID・ユーザーIDは可）。
 
 ## テストで確認すべき保証

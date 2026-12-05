@@ -32,6 +32,9 @@
   "logging": {
     "level": "info"
   },
+  "auth": {
+    "mode": "local"
+  },
   "initialAdmin": {
     "id": "admin",
     "name": "管理者",

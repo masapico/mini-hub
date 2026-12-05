@@ -145,10 +145,19 @@ async function waitForService(url, child) {
                 assert.equal(new URL(editor.url()).searchParams.get('channelId'), 'general');
                 await editor.close();
                 await page.evaluate(() => document.body.append(svgIcon('folder')));
-                await page.evaluate(() => displayCreatedWebhookNotice('wh-test', 'token-test'));
-                const webhookURL = await page.locator('#createdWebhookURL').inputValue();
-                const webhookCurl = await page.locator('#createdWebhookCurl').inputValue();
-                const webhookPowershell = await page.locator('#createdWebhookPowershell').inputValue();
+                // Admin screens live on their own page under the base path.
+                const adminPage = await context.newPage();
+                adminPage.on('pageerror', error => errors.push(error.message));
+                adminPage.on('response', response => { if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
+                await adminPage.goto(`${base}/admin#webhooks`);
+                await adminPage.locator('#pane-webhooks').waitFor({state: 'visible'});
+                assert.equal(new URL(adminPage.url()).pathname, basePath + '/admin');
+                assert.equal(new URL(await adminPage.locator('.admin-back').getAttribute('href'), origin).pathname, basePath + '/');
+                await adminPage.evaluate(() => displayCreatedWebhookNotice('wh-test', 'token-test'));
+                const webhookURL = await adminPage.locator('#createdWebhookURL').inputValue();
+                const webhookCurl = await adminPage.locator('#createdWebhookCurl').inputValue();
+                const webhookPowershell = await adminPage.locator('#createdWebhookPowershell').inputValue();
+                await adminPage.close();
                 const expectedWebhookURL = `${origin}${basePath}/api/webhooks/wh-test/token-test`;
                 assert.equal(webhookURL, expectedWebhookURL);
                 assert(webhookCurl.includes(expectedWebhookURL), `curl should include ${expectedWebhookURL}`);

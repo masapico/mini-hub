@@ -1,4 +1,6 @@
-// Admin management: channels, groups, AI accounts, and users.
+// Admin page: users, groups, channel creation, AI accounts and webhooks.
+// Channel management itself lives in channel-management.js; page routing in
+// admin-page.js.
 
 const userIDRules = { reservedPrefix: "ai_" };
 MinihubIDs.bindIDField($("cid"));
@@ -7,8 +9,18 @@ MinihubIDs.bindIDField($("newid"), userIDRules);
 const syncAIIDField = MinihubIDs.bindIDField($("aiID"), { max: 61 });
 
 // --- Channel Creation ---
-$("addChannel").onclick = () =>
-    bootstrap.Modal.getOrCreateInstance($("channelModal")).show();
+$("addChannel").onclick = () => {
+    const panel = $("channelCreatePanel"), open = panel.classList.contains("hidden");
+    panel.classList.toggle("hidden", !open);
+    $("addChannel").setAttribute("aria-expanded", String(open));
+    if (open) $("cname").focus();
+};
+$("cancelChannelCreate").onclick = () => {
+    $("channelForm").reset();
+    $("channelCreatePanel").classList.add("hidden");
+    $("addChannel").setAttribute("aria-expanded", "false");
+    $("addChannel").focus();
+};
 $("channelForm").onsubmit = async (e) => {
     e.preventDefault();
     const submit = $("createChannelSubmit");
@@ -24,12 +36,13 @@ $("channelForm").onsubmit = async (e) => {
                 type: $("ctype").value,
             }),
         });
-        bootstrap.Modal.getOrCreateInstance($("channelModal")).hide();
         e.target.reset();
-        note("チャンネルを作成しました。参加設定は「チャンネル管理」から変更できます。");
+        $("channelCreatePanel").classList.add("hidden");
+        $("addChannel").setAttribute("aria-expanded", "false");
+        note("チャンネルを作成しました。続けて参加設定を変更できます。");
         try {
             await loadChannels();
-            await select(c.id);
+            await openChannelManagement(c.id);
         } catch (error) {
             note(`作成は完了しましたが、画面の読み込みに失敗しました: ${error.message}`, true);
         }
@@ -66,7 +79,7 @@ function renderGroupList() {
         row.classList.toggle("selected", group.id === S.selectedGroupID);
         row.innerHTML = '<span><b></b><small></small></span><span class="group-row-count"></span>';
         row.querySelector("b").textContent = group.name;
-        row.querySelector("small").textContent = group.id;
+        row.querySelector("small").textContent = group.kind === "role" ? `${group.id} · 役割` : group.id;
         row.querySelector(".group-row-count").textContent = `${groupMemberCount(group.id)} 名`;
         row.onclick = () => selectManagedGroup(group.id);
         host.append(row);
@@ -97,6 +110,7 @@ async function renderGroups(selectID = S.selectedGroupID) {
 async function selectManagedGroup(groupID) {
     try {
         S.selectedGroupID = groupID;
+        window.MinihubAdmin?.selected("groups", groupID);
         S.groupDetail = await api(`/api/groups/${encodeURIComponent(groupID)}`);
         $("groupAddPanel").classList.add("hidden");
         $("groupMemberSearch").value = "";
@@ -146,375 +160,6 @@ const selectedUserIDs = (kind) => Array.from(
 S.managedChannels = [];
 S.managedChannelDetail = null;
 
-function resetMemberSearch() {
-    $("memberSearch").value = "";
-}
-
-function renderChannelMembers() {
-    const members = S.channel?.effectiveMembers || [];
-    const query = $("memberSearch").value.trim().toLocaleLowerCase("ja-JP");
-    const displayName = (user) => user.name || S.directory.get(user.id) || user.id;
-    const visible = members.filter((user) => !query ||
-        displayName(user).toLocaleLowerCase("ja-JP").includes(query) ||
-        user.id.toLocaleLowerCase("ja-JP").includes(query));
-    visible.sort((a, b) => a.id.localeCompare(b.id));
-    $("memberCount").textContent = visible.length + " / " + members.length + " 名";
-    $("memberSearch").disabled = !S.channel;
-    const host = $("members");
-    host.replaceChildren();
-    for (const user of visible) {
-        const name = displayName(user), row = document.createElement("div");
-        row.className = "member";
-        row.innerHTML = '<span class="mini" aria-hidden="true"></span><span class="member-name"></span><span class="role"></span>';
-        row.children[0].textContent = ini(name);
-        row.children[1].textContent = name;
-        row.children[1].title = name;
-        const routes = user.direct ? ["個別参加"] : [];
-        for (const groupID of user.viaGroups || []) routes.push(S.groups.get(groupID) || groupID);
-        row.children[2].textContent = routes.join(" / ");
-        row.children[2].title = routes.join(" / ");
-        if (user.id === S.me?.id) {
-            const self = document.createElement("span");
-            self.className = "member-self";
-            self.textContent = "自分";
-            row.append(self);
-        }
-        host.append(row);
-    }
-    if (!visible.length) {
-        const empty = document.createElement("p");
-        empty.className = "muted";
-        empty.textContent = !S.channel ? "チャンネルを選択してください" :
-            members.length ? "該当する参加者はいません" : "参加者はいません";
-        host.append(empty);
-    }
-}
-$("memberSearch").addEventListener("input", renderChannelMembers);
-
-function clearSelectedChannel() {
-    closeMainMentionMenu();
-    if (typeof closeThread === "function") closeThread(false);
-    stopTyping();
-    S.channel = null;
-    if (typeof updateThreadControls === "function") updateThreadControls();
-    S.msgs = [];
-    $("title").textContent = "チャンネルを選択";
-    $("desc").textContent = "チャンネル一覧から選択してください";
-    $("info").textContent = "未選択";
-    resetMemberSearch();
-    renderChannelMembers();
-    $("messages").innerHTML = '<div class="muted">メッセージはここに表示されます</div>';
-    $("input").disabled = $("send").disabled = true;
-    $("join").classList.add("hidden");
-    $("channelMenu").classList.add("hidden");
-    $("manageCurrentChannel").classList.add("hidden");
-}
-
-async function loadManagedChannels(preferredID = "") {
-    const includeArchived = S.me.role === "admin" && $("showArchivedChannels").checked;
-    S.managedChannels = await api(`/api/channels?management=true${includeArchived ? "&includeArchived=true" : ""}`);
-    const list = $("managedChannelList");
-    list.replaceChildren();
-    for (const channel of S.managedChannels) {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "managed-channel-row";
-        row.dataset.channelId = channel.id;
-        row.innerHTML = "<b></b><small></small>";
-        row.querySelector("b").textContent = channel.name;
-        row.querySelector("small").textContent = `${channel.type === "private" ? "非公開" : "公開"} · ${channel.id}${channel.archivedAt ? " · アーカイブ済み" : ""}`;
-        row.onclick = () => {
-            if (confirmMembershipDiscard()) loadChannelManagement(channel.id).catch((error) => note(error.message, true));
-        };
-        list.append(row);
-    }
-    if (!S.managedChannels.length) {
-        const empty = document.createElement("div");
-        empty.className = "group-empty";
-        empty.textContent = "管理できるチャンネルはありません。";
-        list.append(empty);
-    }
-    const target = preferredID && S.managedChannels.some((item) => item.id === preferredID)
-        ? preferredID : S.managedChannels[0]?.id;
-    if (target) await loadChannelManagement(target);
-    else {
-        S.managedChannelDetail = null;
-        membershipEditor = null;
-        $("channelManagementEmpty").classList.remove("hidden");
-        $("channelManagementDetail").classList.add("hidden");
-    }
-}
-
-const membershipLabels = { members: "個別参加メンバー", groups: "参加グループ", managers: "チャンネル管理者" };
-let membershipEditor = null;
-let membershipBusy = false;
-let managementRequest = 0;
-
-function resetMembershipEditor() {
-    const detail = S.managedChannelDetail;
-    membershipEditor = {
-        draft: Object.fromEntries(Object.keys(membershipLabels).map((kind) => [kind, new Set(detail[kind] || [])])),
-        tab: "members", adding: false, candidates: new Set(), query: "", sort: "name",
-    };
-    renderMembershipEditor();
-}
-
-function membershipDeltas() {
-    return Object.fromEntries(Object.keys(membershipLabels).map((kind) =>
-        [kind, idDelta(S.managedChannelDetail[kind], membershipEditor.draft[kind])]));
-}
-
-function membershipDirty() {
-    return !!membershipEditor && !!S.managedChannelDetail &&
-        (Object.values(membershipDeltas()).some((delta) => delta.add.length || delta.remove.length) || membershipEditor.candidates.size > 0);
-}
-
-function confirmMembershipDiscard() {
-    return !membershipBusy && (!membershipDirty() || window.confirm("未保存の参加設定を破棄して続けますか？"));
-}
-
-function renderMembershipEditor() {
-    const editor = membershipEditor, detail = S.managedChannelDetail;
-    if (!editor || !detail) return;
-    const { tab, draft, adding } = editor;
-    const readOnly = !!detail.archivedAt || !detail.capabilities.manageMembers;
-    document.querySelectorAll("[data-membership-tab]").forEach((button) => {
-        const kind = button.dataset.membershipTab, active = kind === tab;
-        button.textContent = `${membershipLabels[kind]} (${draft[kind].size})`;
-        button.setAttribute("aria-selected", String(active));
-        button.tabIndex = active ? 0 : -1;
-        button.disabled = membershipBusy;
-        if (active) $("channelMembershipPanel").setAttribute("aria-labelledby", button.id);
-    });
-    $("channelMembershipHint").textContent = tab === "members"
-        ? "グループ経由ではなく、ユーザー単位で参加しているメンバーです。公開チャンネルに自分で参加したユーザーも含みます。個別参加を解除しても、参加グループに所属していれば参加が続きます。" + (detail.type === "public" ? " 公開チャンネルでは解除後も再参加できます。" : "")
-        : tab === "groups" ? "このグループに所属する有効なユーザーが参加できます。"
-        : "管理者は個別参加メンバーにもなります。後任を追加してから自分を外せます。管理者の解除後も個別参加は維持されます。";
-    $("channelMembershipSearch").value = editor.query;
-    $("channelMembershipSort").value = editor.sort;
-    $("addChannelMembers").classList.toggle("hidden", adding || readOnly);
-    $("addChannelMembers").disabled = membershipBusy;
-    $("channelCandidateActions").classList.toggle("hidden", !adding);
-    const entries = tab === "groups" ? Array.from(S.groups, ([id, name]) => ({ id, name })) : (detail.users || []);
-    const known = new Map(entries.map((entry) => [entry.id, entry]));
-    for (const id of draft[tab]) if (!known.has(id)) known.set(id, { id, name: id, enabled: false });
-    const eligible = [...known.values()].filter((entry) => adding ? !draft[tab].has(entry.id) && entry.enabled !== false : draft[tab].has(entry.id));
-    const query = editor.query.trim().toLocaleLowerCase("ja-JP");
-    const visible = eligible.filter((entry) => `${entry.name} ${entry.id}`.toLocaleLowerCase("ja-JP").includes(query));
-    visible.sort((a, b) => (editor.sort === "name" ? a.name.localeCompare(b.name, "ja") : 0) || a.id.localeCompare(b.id, "ja"));
-    $("channelMembershipCount").textContent = `${adding ? "追加候補" : "設定済み"}: ${visible.length} / ${eligible.length} 件`;
-    const host = $("channelMembershipList");
-    host.setAttribute("aria-label", adding ? "追加候補一覧" : "設定済み一覧");
-    host.replaceChildren();
-    for (const entry of visible) {
-        const row = document.createElement(adding ? "label" : "div");
-        row.className = "channel-membership-row";
-        const identity = document.createElement("span");
-        identity.className = "channel-membership-identity";
-        const name = document.createElement("span"), id = document.createElement("small");
-        name.textContent = entry.name;
-        id.textContent = entry.id + (entry.enabled === false ? " · 無効" : "") + (tab === "members" && draft.managers.has(entry.id) ? " · 管理者" : "");
-        identity.append(name, id);
-        if (adding) {
-            const check = document.createElement("input");
-            check.type = "checkbox";
-            check.className = "form-check-input";
-            check.checked = editor.candidates.has(entry.id);
-            check.onchange = () => {
-                if (check.checked) editor.candidates.add(entry.id); else editor.candidates.delete(entry.id);
-                updateMembershipActions();
-            };
-            row.append(check, identity);
-        } else {
-            const remove = document.createElement("button");
-            remove.type = "button";
-            remove.className = "btn btn-outline-secondary btn-sm";
-            remove.textContent = tab === "members" ? "個別参加を解除" : tab === "managers" ? "管理者を解除" : "解除";
-            remove.setAttribute("aria-label", `${entry.name} (${entry.id}) の${remove.textContent}`);
-            const locked = tab === "members" && draft.managers.has(entry.id) || tab === "managers" && draft.managers.size === 1;
-            remove.disabled = readOnly || membershipBusy || locked;
-            if (locked) remove.title = tab === "members" ? "先に管理者から外してください" : "管理者は1名以上必要です";
-            remove.onclick = () => {
-                const index = visible.indexOf(entry), scroll = host.scrollTop;
-                draft[tab].delete(entry.id);
-                renderMembershipEditor();
-                const buttons = host.querySelectorAll("button:not(:disabled)");
-                (buttons[Math.min(index, buttons.length - 1)] || host).focus({ preventScroll: true });
-                host.scrollTop = scroll;
-            };
-            row.append(identity, remove);
-        }
-        host.append(row);
-    }
-    if (!visible.length) {
-        const empty = document.createElement("p");
-        empty.className = "group-empty";
-        empty.textContent = query ? "検索条件に一致する項目はありません。" : adding ? "追加できる候補はありません。" : "まだ設定されていません。「追加」から設定できます。";
-        host.append(empty);
-    }
-    updateMembershipActions();
-}
-
-function updateMembershipActions() {
-    const deltas = Object.values(membershipDeltas());
-    const add = deltas.reduce((sum, delta) => sum + delta.add.length, 0);
-    const remove = deltas.reduce((sum, delta) => sum + delta.remove.length, 0);
-    const readOnly = !!S.managedChannelDetail.archivedAt || !S.managedChannelDetail.capabilities.manageMembers;
-    $("channelMembershipChanges").textContent = membershipBusy ? "保存中…" : add || remove ? `未保存: 追加 ${add} 件・解除 ${remove} 件（設定項目数）` : "未保存の変更はありません";
-    $("saveChannelMembership").disabled = membershipBusy || !(add || remove) || membershipEditor.adding;
-    $("saveChannelMembership").classList.toggle("hidden", readOnly);
-    $("resetChannelMembership").disabled = membershipBusy || !membershipDirty();
-    $("resetChannelMembership").classList.toggle("hidden", readOnly);
-    $("applyChannelCandidates").textContent = `選択した${membershipEditor.candidates.size}件を追加`;
-    $("applyChannelCandidates").disabled = !membershipEditor.candidates.size;
-}
-
-async function loadChannelManagement(channelID) {
-    const request = ++managementRequest;
-    const detail = await api(`/api/channels/${encodeURIComponent(channelID)}/management`);
-    if (request !== managementRequest) return;
-    S.managedChannelDetail = detail;
-    document.querySelectorAll(".managed-channel-row").forEach((row) => row.classList.toggle("selected", row.dataset.channelId === channelID));
-    $("channelManagementEmpty").classList.add("hidden");
-    $("channelManagementDetail").classList.remove("hidden");
-    $("managedChannelTitle").textContent = detail.name;
-    $("managedChannelID").textContent = detail.id;
-    $("managedChannelName").value = detail.name;
-    $("managedChannelType").value = detail.type;
-    $("managedChannelArchived").classList.toggle("hidden", !detail.archivedAt);
-    const canSettings = detail.capabilities.manageSettings && !detail.archivedAt;
-    $("managedChannelName").disabled = !canSettings;
-    $("managedChannelType").disabled = !canSettings;
-    $("saveChannelSettings").classList.toggle("hidden", !canSettings);
-    resetMembershipEditor();
-    $("archiveChannel").classList.toggle("hidden", !detail.capabilities.archive);
-    $("restoreChannel").classList.toggle("hidden", !detail.capabilities.restore);
-}
-
-const idDelta = (before, after) => {
-    const oldSet = new Set(before || []), newSet = new Set(after || []);
-    return { add: [...newSet].filter((id) => !oldSet.has(id)), remove: [...oldSet].filter((id) => !newSet.has(id)) };
-};
-
-async function openChannelManagement(channelID = "") {
-    $("showArchivedChannels").checked = false;
-    $("showArchivedChannels").closest("label").classList.toggle("hidden", S.me.role !== "admin");
-    await loadManagedChannels(channelID);
-    bootstrap.Modal.getOrCreateInstance($("channelManagementModal")).show();
-}
-
-$("manageChannels").onclick = () => openChannelManagement();
-$("manageCurrentChannel").onclick = () => S.channel && openChannelManagement(S.channel.id);
-$("showArchivedChannels").onchange = () => {
-    if (!confirmMembershipDiscard()) { $("showArchivedChannels").checked = !$("showArchivedChannels").checked; return; }
-    loadManagedChannels(S.managedChannelDetail?.id || "").catch((error) => note(error.message, true));
-};
-$("channelManagementModal").addEventListener("hide.bs.modal", (event) => {
-    if (!confirmMembershipDiscard()) event.preventDefault();
-});
-document.querySelectorAll("[data-membership-tab]").forEach((button, index, buttons) => {
-    button.onclick = () => {
-        if (membershipEditor.adding && membershipEditor.candidates.size && !window.confirm("追加候補の選択を破棄してタブを切り替えますか？")) return;
-        Object.assign(membershipEditor, { tab: button.dataset.membershipTab, adding: false, candidates: new Set(), query: "" });
-        renderMembershipEditor();
-    };
-    button.onkeydown = (event) => {
-        const next = event.key === "ArrowRight" ? (index + 1) % buttons.length : event.key === "ArrowLeft" ? (index + buttons.length - 1) % buttons.length : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        buttons[next].click();
-        document.querySelector('[data-membership-tab][aria-selected="true"]').focus();
-    };
-});
-$("channelMembershipSearch").oninput = (event) => { membershipEditor.query = event.target.value; renderMembershipEditor(); };
-$("channelMembershipSort").onchange = (event) => { membershipEditor.sort = event.target.value; renderMembershipEditor(); };
-$("addChannelMembers").onclick = () => {
-    Object.assign(membershipEditor, { adding: true, candidates: new Set(), query: "" });
-    renderMembershipEditor();
-    $("channelMembershipSearch").focus();
-};
-$("cancelChannelCandidates").onclick = () => {
-    Object.assign(membershipEditor, { adding: false, candidates: new Set(), query: "" });
-    renderMembershipEditor();
-    $("addChannelMembers").focus();
-};
-$("applyChannelCandidates").onclick = () => {
-    const { draft, tab, candidates } = membershipEditor;
-    for (const id of candidates) {
-        draft[tab].add(id);
-        if (tab === "managers") draft.members.add(id);
-    }
-    $("cancelChannelCandidates").click();
-};
-$("resetChannelMembership").onclick = () => {
-    resetMembershipEditor();
-    $("channelMembershipSearch").focus();
-};
-
-$("channelSettingsForm").onsubmit = async (event) => {
-    event.preventDefault();
-    const detail = S.managedChannelDetail, nextType = $("managedChannelType").value;
-    if (!confirmMembershipDiscard()) return;
-    if (detail.type === "public" && nextType === "private" && !window.confirm("現在の個別参加メンバーと参加グループを維持したまま非公開に変更します。続けますか？")) return;
-    try {
-        await api(`/api/channels/${encodeURIComponent(detail.id)}`, { method: "PATCH", body: JSON.stringify({ name: $("managedChannelName").value.trim(), type: nextType }) });
-        await loadChannels();
-        await loadManagedChannels(detail.id);
-        if (S.channel?.id === detail.id) await select(detail.id);
-        note("チャンネル設定を保存しました");
-    } catch (error) { note(error.message, true); }
-};
-
-$("saveChannelMembership").onclick = async () => {
-    if (membershipBusy || membershipEditor.adding) return;
-    const detail = S.managedChannelDetail;
-    const { managers, members, groups } = membershipDeltas();
-    membershipBusy = true;
-    renderMembershipEditor();
-    try {
-        await api(`/api/channels/${encodeURIComponent(detail.id)}/members`, { method: "PATCH", body: JSON.stringify({ addUsers: members.add, removeUsers: members.remove, addGroups: groups.add, removeGroups: groups.remove, addManagers: managers.add, removeManagers: managers.remove }) });
-    } catch (error) {
-        membershipBusy = false;
-        renderMembershipEditor();
-        note(error.message, true);
-        return;
-    }
-    // The write succeeded. A later refresh failure must not offer the same edits for resubmission.
-    for (const kind of Object.keys(membershipLabels)) detail[kind] = [...membershipEditor.draft[kind]];
-    try {
-        await loadChannels();
-        await loadManagedChannels(detail.id);
-        if (S.channel?.id === detail.id) {
-            try { await select(detail.id); } catch { clearSelectedChannel(); }
-        }
-        note("チャンネルの参加設定を保存しました");
-    } catch (error) { note(`保存は完了しましたが、画面の再読み込みに失敗しました: ${error.message}`, true); }
-    finally { membershipBusy = false; renderMembershipEditor(); }
-};
-
-$("archiveChannel").onclick = async () => {
-    const detail = S.managedChannelDetail;
-    if (!confirmMembershipDiscard()) return;
-    if (!window.confirm(`「${detail.name}」をアーカイブします。\n\n利用者の一覧から消え、投稿できなくなります。履歴と予定調整データは保持されます。`)) return;
-    try {
-        await api(`/api/channels/${encodeURIComponent(detail.id)}/archive`, { method: "POST" });
-        if (S.channel?.id === detail.id) clearSelectedChannel();
-        await loadChannels();
-        await loadManagedChannels();
-        note("チャンネルをアーカイブしました");
-    } catch (error) { note(error.message, true); }
-};
-
-$("restoreChannel").onclick = async () => {
-    const detail = S.managedChannelDetail;
-    try {
-        await api(`/api/channels/${encodeURIComponent(detail.id)}/restore`, { method: "POST" });
-        await loadChannels();
-        await loadManagedChannels(detail.id);
-        note("チャンネルを復元しました");
-    } catch (error) { note(error.message, true); }
-};
-
 function renderGroupMembers() {
     const members = S.groupDetail?.members || [];
     $("groupMemberCount").textContent = `${members.length} 名`;
@@ -533,6 +178,7 @@ function renderGroupDetail() {
     $("groupDetailTitle").textContent = detail.name;
     $("groupDetailID").textContent = `ID: ${detail.id}`;
     $("groupName").value = detail.name;
+    $("groupKind").value = detail.kind || "";
     renderGroupMembers();
     renderGroupCandidates();
     const channels = $("groupChannels");
@@ -576,13 +222,12 @@ async function changeManagedGroupMembers(add, remove) {
     renderGroupList();
 }
 
-$("groups").onclick = async () => {
+async function openGroups(groupID = "") {
     $("groupSearch").value = "";
     $("groupMemberSearch").value = "";
     $("groupCandidateSearch").value = "";
-    await renderGroups();
-    bootstrap.Modal.getOrCreateInstance($("groupModal")).show();
-};
+    await renderGroups(groupID || S.selectedGroupID);
+}
 $("groupSearch").oninput = renderGroupList;
 $("groupMemberSearch").oninput = renderGroupMembers;
 $("groupCandidateSearch").oninput = renderGroupCandidates;
@@ -618,11 +263,13 @@ $("groupNameForm").onsubmit = async (event) => {
     event.preventDefault();
     try {
         const group = await api(`/api/groups/${encodeURIComponent(S.selectedGroupID)}`, {
-            method: "PUT", body: JSON.stringify({ name: $("groupName").value.trim() }),
+            method: "PUT", body: JSON.stringify({ name: $("groupName").value.trim(), kind: $("groupKind").value }),
         });
         S.groupDetail.name = group.name;
+        S.groupDetail.kind = group.kind || "";
+        await loadGroups();
         await renderGroups(group.id);
-        note("グループ名を変更しました");
+        note("グループを更新しました");
     } catch (error) { note(error.message, true); }
 };
 $("deleteGroup").onclick = async () => {
@@ -647,6 +294,7 @@ $("groupForm").onsubmit = async (event) => {
             body: JSON.stringify({
                 id: $("gid").value.trim(),
                 name: $("gname").value.trim(),
+                kind: $("gkind").value,
             }),
         });
         event.target.reset();
@@ -769,6 +417,7 @@ function renderAIList() {
 
 async function selectManagedAI(id) {
     S.selectedAIID = id;
+    window.MinihubAdmin?.selected("ai", id);
     renderAIList();
     try {
         const account = await api(`/api/admin/ai-accounts/${encodeURIComponent(id)}`);
@@ -795,22 +444,10 @@ async function loadManagedAIAccounts(selectID = S.selectedAIID) {
     }
 }
 
-async function reloadAIAccounts() {
-    S.aiAccounts = await api("/api/ai-accounts").catch((error) => {
-        note(`AI一覧を取得できません: ${error.message}`, true);
-        return [];
-    });
-    $("aiButton")?.classList.toggle("hidden", !S.aiAccounts.length);
-    $("threadAIButton")?.classList.toggle("hidden", !S.aiAccounts.length);
-    window.updateAICanvasAccounts?.();
-    return S.aiAccounts;
-}
-
-$("aiSettings").onclick = async () => {
+async function openAI(id = "") {
     $("aiSearch").value = "";
-    await loadManagedAIAccounts();
-    bootstrap.Modal.getOrCreateInstance($("aiModal")).show();
-};
+    await loadManagedAIAccounts(id || S.selectedAIID);
+}
 $("aiSearch").oninput = renderAIList;
 $("newAI").onclick = () => {
     S.selectedAIID = "";
@@ -898,32 +535,23 @@ const split = (x) =>
         .map((y) => y.trim())
         .filter(Boolean);
 
-function renderReadOnlyGroups(groupIDs) {
-    const host = $("editgroups");
-    host.replaceChildren();
-    for (const id of groupIDs || []) {
-        const chip = document.createElement("span");
-        chip.className = "readonly-group";
-        chip.textContent = `${S.groups.get(id) || id} (${id})`;
-        host.append(chip);
-    }
-    if (!host.children.length) {
-        const empty = document.createElement("span");
-        empty.className = "muted";
-        empty.textContent = "所属なし";
-        host.append(empty);
-    }
+function renderUserGroups(groupIDs) {
+    const selected = new Set(groupIDs || []);
+    for (const option of $("editgroups").options) option.selected = selected.has(option.value);
 }
 
 function editUser(u, row) {
+    window.MinihubAdmin?.selected("users", u.id);
     document
         .querySelectorAll("#userList .user")
         .forEach((x) => x.classList.toggle("selected", x === row));
     $("editid").value = u.id;
     $("editname").value = u.name;
+    $("editemail").value = u.email || "";
     $("editpw").value = "";
     $("editrole").value = u.role;
-    renderReadOnlyGroups(u.groups);
+    S.editingUserGroups = [...(u.groups || [])];
+    renderUserGroups(u.groups);
     $("editenabled").checked = u.enabled;
     $("one").classList.add("hidden");
     $("bulk").classList.add("hidden");
@@ -951,6 +579,7 @@ $("one").onsubmit = (e) => {
             {
                 id: $("newid").value.trim(),
                 name: $("newname").value.trim(),
+                email: $("newemail").value.trim(),
                 password: $("newpw").value,
                 role: $("newrole").value,
                 groups: selectedGroups("newgroups"),
@@ -978,6 +607,7 @@ $("bulk").onsubmit = (e) => {
                     password: p[2],
                     role: p[3] || "user",
                     groups: split(p[4] || ""),
+                    email: (p[5] || "").trim(),
                 };
             });
         createUsers(users, e.target);
@@ -995,24 +625,26 @@ $("editUser").onsubmit = async (e) => {
                     method: "PUT",
                     body: JSON.stringify({
                         name: $("editname").value.trim(),
+                        email: $("editemail").value.trim(),
                         password: $("editpw").value,
                         role: $("editrole").value,
                         enabled: $("editenabled").checked,
                     }),
                 },
             );
+        const groups = idDelta(S.editingUserGroups, new Set(selectedGroups("editgroups")));
+        for (const groupID of groups.add)
+            await api(`/api/groups/${encodeURIComponent(groupID)}/members`, { method: "PATCH", body: { add: [id], remove: [] } });
+        for (const groupID of groups.remove)
+            await api(`/api/groups/${encodeURIComponent(groupID)}/members`, { method: "PATCH", body: { add: [], remove: [id] } });
+        if (groups.add.length || groups.remove.length) updated.groups = selectedGroups("editgroups");
         await listUsers();
         S.directory.clear();
         if (updated.id === S.me.id) {
             S.me.name = updated.name;
             S.me.role = updated.role;
             S.me.groups = updated.groups || [];
-            $("me").textContent = updated.name;
-            $("avatar").textContent = ini(updated.name);
-            $("admin").classList.toggle(
-                "hidden",
-                updated.role !== "admin",
-            );
+            if (updated.role !== "admin") location.replace(Minihub.url("/"));
         }
         note("ユーザー設定を変更しました");
         $("editUser").classList.add("hidden");
@@ -1080,13 +712,13 @@ function renderManagedUsers() {
         host.append(empty);
     }
 }
-listUsers = async function () {
+async function listUsers() {
     S.managedUsers = await api("/api/users");
     renderManagedUsers();
     return S.managedUsers;
-};
+}
 $("userSearch").oninput = renderManagedUsers;
-$("users").onclick = async () => {
+async function openUsers(userID = "") {
     $("userSearch").value = "";
     await listUsers();
     $("editUser").classList.add("hidden");
@@ -1100,8 +732,9 @@ $("users").onclick = async () => {
                 button.dataset.tab === "one",
             ),
         );
-    bootstrap.Modal.getOrCreateInstance($("userModal")).show();
-};
+    const user = userID && S.managedUsers.find((item) => item.id === userID);
+    if (user) editUser(user, document.querySelector(`#userList .user[data-user-id="${CSS.escape(user.id)}"]`));
+}
 document.querySelectorAll("[data-tab]").forEach(
     (button) =>
         (button.onclick = () => {
@@ -1125,11 +758,8 @@ document.querySelectorAll("[data-tab]").forEach(
         }),
 );
 
-// Export symbols for app integration
-window.reloadAIAccounts = reloadAIAccounts;
-window.listUsers = listUsers;
-window.renderGroups = renderGroups;
-window.openChannelManagement = openChannelManagement;
+// Entry points for the admin page router (admin-page.js).
+window.MinihubAdminViews = { openUsers, openGroups, openAI };
 
 // --- Webhooks Management ---
 S.managedWebhooks = [];
@@ -1230,6 +860,7 @@ function selectManagedWebhook(id) {
     const wh = S.managedWebhooks.find((w) => w.id === id);
     if (!wh) return;
     S.selectedWebhookID = id;
+    window.MinihubAdmin?.selected("webhooks", id);
     renderWebhookList();
     showWebhookPane("form");
     $("webhookDetailTitle").textContent = "Webhook設定";
@@ -1257,11 +888,10 @@ function displayCreatedWebhookNotice(webhookID, rawToken) {
     showWebhookPane("notice");
 }
 
-$("webhookSettings").onclick = async () => {
+async function openWebhooks(id = "") {
     $("webhookSearch").value = "";
-    await loadManagedWebhooks();
-    bootstrap.Modal.getOrCreateInstance($("webhookModal")).show();
-};
+    await loadManagedWebhooks(id);
+}
 $("webhookSearch").oninput = renderWebhookList;
 $("newWebhook").onclick = setupNewWebhookForm;
 $("dismissWebhookNotice").onclick = () => {
@@ -1365,3 +995,5 @@ $("deleteWebhook").onclick = async () => {
     }
 };
 
+
+window.MinihubAdminViews.openWebhooks = openWebhooks;

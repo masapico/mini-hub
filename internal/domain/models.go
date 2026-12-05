@@ -15,6 +15,7 @@ type User struct {
 	Version        int      `json:"version"`
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	Email          string   `json:"email,omitempty"`
 	Groups         []string `json:"groups,omitempty"`
 	Role           Role     `json:"role"`
 	Enabled        bool     `json:"enabled"`
@@ -22,11 +23,24 @@ type User struct {
 	AuthGeneration uint64   `json:"authGeneration,omitempty"`
 }
 
+// GroupKind distinguishes organization groups from role groups. The empty
+// value is an organization group, so records written before kinds existed
+// keep their meaning without a migration.
+type GroupKind string
+
+const (
+	GroupOrg  GroupKind = ""
+	GroupRole GroupKind = "role"
+)
+
 // Group is organization metadata. User.Groups is the source of truth for membership.
+// Role groups carry application roles (for example for OIDC clients); they
+// cannot be assigned to channels or mentioned.
 type Group struct {
-	Version int    `json:"version"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
+	Version int       `json:"version"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Kind    GroupKind `json:"kind,omitempty"`
 }
 
 // Session contains only the hash of the browser token; the raw token is never persisted.
@@ -36,7 +50,19 @@ type Session struct {
 	UserID         string    `json:"userId"`
 	CSRFToken      string    `json:"csrfToken"`
 	ExpiresAt      time.Time `json:"expiresAt"`
+	CreatedAt      time.Time `json:"createdAt,omitzero"`
 	AuthGeneration uint64    `json:"authGeneration,omitempty"`
+}
+
+// OIDCKey is a signing key of the built-in OpenID Provider. Keys are stored in
+// SQLite so that `minihub backup` captures them together with the users.
+type OIDCKey struct {
+	Version         int        `json:"version"`
+	ID              string     `json:"id"`
+	Alg             string     `json:"alg"`
+	PrivateKeyPKCS8 []byte     `json:"privateKeyPkcs8"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	RetiredAt       *time.Time `json:"retiredAt,omitempty"`
 }
 
 type ChannelType string

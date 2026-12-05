@@ -31,7 +31,23 @@ type session struct {
 	UserID         string
 	CSRFToken      string
 	ExpiresAt      time.Time
+	CreatedAt      time.Time
 	AuthGeneration uint64
+}
+
+func sessionFromDomain(persisted *domain.Session) session {
+	return session{UserID: persisted.UserID, CSRFToken: persisted.CSRFToken, ExpiresAt: persisted.ExpiresAt, CreatedAt: persisted.CreatedAt, AuthGeneration: persisted.AuthGeneration}
+}
+
+func (s session) domain(hash string) *domain.Session {
+	return &domain.Session{Version: domain.Version, TokenHash: hash, UserID: s.UserID, CSRFToken: s.CSRFToken, ExpiresAt: s.ExpiresAt, CreatedAt: s.CreatedAt, AuthGeneration: s.AuthGeneration}
+}
+
+// SessionInfo describes the signed-in browser session for the OpenID Provider.
+type SessionInfo struct {
+	UserID string
+	// AuthTime is when the password was last verified for this session.
+	AuthTime time.Time
 }
 
 type failures struct {
@@ -92,8 +108,8 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request, userID, password
 	m.mu.Lock()
 	delete(m.failures, key)
 	hash := tokenHash(token)
-	current := session{UserID: user.ID, CSRFToken: csrf, ExpiresAt: now.Add(m.ttl), AuthGeneration: user.AuthGeneration}
-	if err := m.storage.SaveSession(r.Context(), &domain.Session{TokenHash: hash, UserID: current.UserID, CSRFToken: current.CSRFToken, ExpiresAt: current.ExpiresAt, AuthGeneration: current.AuthGeneration}); err != nil {
+	current := session{UserID: user.ID, CSRFToken: csrf, ExpiresAt: now.Add(m.ttl), CreatedAt: now, AuthGeneration: user.AuthGeneration}
+	if err := m.storage.SaveSession(r.Context(), current.domain(hash)); err != nil {
 		m.mu.Unlock()
 		return "", "", err
 	}
@@ -112,6 +128,21 @@ func (m *Manager) Authenticate(r *http.Request) (string, error) {
 	return current.UserID, nil
 }
 
+// Session returns the signed-in user and the time the password was verified.
+// Sessions saved before CreatedAt existed report the earliest possible time
+// (expiry minus the session lifetime), which never understates their age.
+func (m *Manager) Session(r *http.Request) (SessionInfo, error) {
+	_, current, err := m.lookup(r)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	authTime := current.CreatedAt
+	if authTime.IsZero() {
+		authTime = current.ExpiresAt.Add(-m.ttl)
+	}
+	return SessionInfo{UserID: current.UserID, AuthTime: authTime}, nil
+}
+
 // RefreshCurrentSession keeps the password-changing browser signed in while
 // every session carrying the previous authentication generation becomes invalid.
 func (m *Manager) RefreshCurrentSession(r *http.Request, generation uint64) error {
@@ -128,10 +159,10 @@ func (m *Manager) RefreshCurrentSession(r *http.Request, generation uint64) erro
 		if loadErr != nil {
 			return ErrInvalidCredentials
 		}
-		current = session{UserID: persisted.UserID, CSRFToken: persisted.CSRFToken, ExpiresAt: persisted.ExpiresAt, AuthGeneration: persisted.AuthGeneration}
+		current = sessionFromDomain(persisted)
 	}
 	current.AuthGeneration = generation
-	if err := m.storage.SaveSession(r.Context(), &domain.Session{Version: domain.Version, TokenHash: hash, UserID: current.UserID, CSRFToken: current.CSRFToken, ExpiresAt: current.ExpiresAt, AuthGeneration: generation}); err != nil {
+	if err := m.storage.SaveSession(r.Context(), current.domain(hash)); err != nil {
 		return err
 	}
 	m.sessions[hash] = current
@@ -179,7 +210,7 @@ func (m *Manager) lookup(r *http.Request) (string, session, error) {
 			}
 			return "", session{}, loadErr
 		}
-		current = session{UserID: persisted.UserID, CSRFToken: persisted.CSRFToken, ExpiresAt: persisted.ExpiresAt, AuthGeneration: persisted.AuthGeneration}
+		current = sessionFromDomain(persisted)
 		m.sessions[hash] = current
 	}
 	if !time.Now().Before(current.ExpiresAt) {

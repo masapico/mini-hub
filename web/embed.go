@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-//go:embed index.html login.html schedule.html favicon.ico favicon.svg css js vendor
+//go:embed index.html login.html schedule.html admin.html favicon.ico favicon.svg css js vendor
 var files embed.FS
 
-var pages = template.Must(template.ParseFS(files, "index.html", "login.html", "schedule.html"))
+var pages = template.Must(template.ParseFS(files, "index.html", "login.html", "schedule.html", "admin.html"))
 
 type Authenticator interface {
 	Authenticate(*http.Request) (string, error)
@@ -24,7 +24,9 @@ type handler struct {
 	indexPage    []byte
 	loginPage    []byte
 	schedulePage []byte
+	adminPage    []byte
 	basePath     string
+	settings     Options
 }
 
 type Options struct {
@@ -34,6 +36,14 @@ type Options struct {
 	WorkspaceTitle         string
 	LoginMessage           string
 	NetworkPathMode        string
+	// ResolveLoginDestination names the client application a login `next`
+	// URL continues to (OpenID Provider mode), or returns "".
+	ResolveLoginDestination func(next string) string
+	// LoginDestination is the template value derived from it per request.
+	LoginDestination string
+	// IsAdmin decides whether the admin page is served to a signed-in user.
+	// The page only arranges the screen; every admin API authorizes itself.
+	IsAdmin func(r *http.Request, userID string) bool
 }
 
 func Handler(auth Authenticator, options ...Options) http.Handler {
@@ -56,14 +66,18 @@ func Handler(auth Authenticator, options ...Options) http.Handler {
 		if options[0].NetworkPathMode != "" {
 			settings.NetworkPathMode = options[0].NetworkPathMode
 		}
+		settings.ResolveLoginDestination = options[0].ResolveLoginDestination
+		settings.IsAdmin = options[0].IsAdmin
 	}
 	return &handler{
 		basePath:     settings.BasePath,
+		settings:     settings,
 		auth:         auth,
 		static:       http.FileServer(http.FS(files)),
 		indexPage:    renderPage("index.html", settings),
 		loginPage:    renderPage("login.html", settings),
 		schedulePage: renderPage("schedule.html", settings),
+		adminPage:    renderPage("admin.html", settings),
 	}
 }
 
@@ -98,14 +112,48 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		servePage(w, r, h.indexPage)
 		return
 	case "/login":
-		if _, err := h.auth.Authenticate(r); err == nil {
+		destination := ""
+		if h.settings.ResolveLoginDestination != nil {
+			destination = h.settings.ResolveLoginDestination(r.URL.Query().Get("next"))
+		}
+		// A signed-in person sent here by the OpenID Provider must sign in
+		// again (prompt=login or max_age), so show the form in that case.
+		if _, err := h.auth.Authenticate(r); err == nil && destination == "" {
 			http.Redirect(w, r, h.basePath+"/", http.StatusFound)
 			return
 		}
-		servePage(w, r, h.loginPage)
+		if destination == "" {
+			servePage(w, r, h.loginPage)
+			return
+		}
+		data := h.settings
+		data.LoginDestination = destination
+		w.Header().Set("Cache-Control", "no-store")
+		servePage(w, r, renderPage("login.html", data))
 		return
 	case "/login.html":
 		http.Redirect(w, r, h.basePath+"/login", http.StatusFound)
+		return
+	case "/admin", "/admin.html":
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		userID, err := h.auth.Authenticate(r)
+		if err != nil {
+			http.Redirect(w, r, h.basePath+"/login?next="+url.QueryEscape(h.basePath+"/admin"), http.StatusFound)
+			return
+		}
+		if h.settings.IsAdmin != nil && !h.settings.IsAdmin(r, userID) {
+			http.Redirect(w, r, h.basePath+"/", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/admin.html" {
+			http.Redirect(w, r, h.basePath+"/admin", http.StatusFound)
+			return
+		}
+		servePage(w, r, h.adminPage)
 		return
 	}
 	if r.URL.Path == "/schedules" || r.URL.Path == "/schedules/new" || strings.HasPrefix(r.URL.Path, "/schedules/") {

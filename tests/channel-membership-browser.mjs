@@ -85,7 +85,7 @@ try {
     };
     await send('Runtime.enable');
     await send('Page.navigate', {url: base + '/login'});
-    await wait("document.getElementById('loginForm') !== null");
+    await wait("document.getElementById('loginForm') !== null && document.readyState === 'complete' && typeof $ === 'function'");
     await run("$('uid').value = 'bob'; $('pw').value = 'incorrect-password'; $('showPassword').click()");
     assert.equal(await run("$('pw').type === 'text'"), true);
     await run("$('loginForm').requestSubmit(); $('loginForm').requestSubmit()");

@@ -20,11 +20,16 @@ for (const basePath of ['', '/hub', '/apps/team-chat']) {
         context.location.protocol = 'http:';
         assert.equal(urls.websocketURL(), `ws://myhost.com${basePath}/api/realtime`);
         assert.equal(urls.storageKey('preference'), basePath ? `preference:base:${basePath}` : 'preference');
-        for (const path of ['/schedules', '/schedules?period=past', '/schedules/example?tab=answers#results', '/schedules/new?edit=example']) {
-            assert.equal(urls.scheduleReturnURL(basePath + path), basePath + path);
+        const requestID = '0123456789abcdef0123456789abcdef';
+        for (const path of ['/schedules', '/schedules?period=past', '/schedules/example?tab=answers#results', '/schedules/new?edit=example',
+            '/admin', '/admin#users/alice', `/oidc/login?authRequestID=${requestID}`]) {
+            assert.equal(urls.loginReturnURL(basePath + path), basePath + path);
         }
-        for (const next of [null, '', 'https://evil.test', '//evil.test/schedules', '//[', '/another/schedules', basePath + '/schedules-other', basePath + '/schedules/../../outside', basePath + '/schedules/%2e%2e/%2e%2e/outside', basePath + '/schedules/\\evil.test']) {
-            assert.equal(urls.scheduleReturnURL(next), basePath + '/', next);
+        for (const next of [null, '', 'https://evil.test', '//evil.test/schedules', '//[', '/another/schedules', basePath + '/schedules-other', basePath + '/schedules/../../outside', basePath + '/schedules/%2e%2e/%2e%2e/outside', basePath + '/schedules/\\evil.test',
+            basePath + '/admin/../outside', basePath + '/administrator',
+            basePath + '/oidc/login', basePath + '/oidc/login?authRequestID=../../x', basePath + `/oidc/login?authRequestID=${requestID}&next=https://evil.test`,
+            basePath + `/oidc/login?authRequestID=${requestID}#x`, basePath + `/oidc/authorize?client_id=x`, `https://evil.test${basePath}/oidc/login?authRequestID=${requestID}`]) {
+            assert.equal(urls.loginReturnURL(next), basePath + '/', next);
         }
     });
 }

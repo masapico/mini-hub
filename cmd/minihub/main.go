@@ -18,6 +18,7 @@ import (
 	"github.com/masapico/minihub/internal/bootstrap"
 	"github.com/masapico/minihub/internal/config"
 	"github.com/masapico/minihub/internal/httpapi"
+	"github.com/masapico/minihub/internal/oidcop"
 	"github.com/masapico/minihub/internal/realtime"
 	"github.com/masapico/minihub/internal/service"
 	"github.com/masapico/minihub/internal/shutdown"
@@ -55,6 +56,9 @@ func run() (runErr error) {
 	if len(os.Args) > 1 && os.Args[1] == "retention" {
 		return retention(os.Args[2:])
 	}
+	if len(os.Args) > 1 && os.Args[1] == "oidc-client-secret" {
+		return oidcClientSecret(os.Args[2:], os.Stdout)
+	}
 	configPath := flag.String("config", config.DefaultFilename, "configuration file")
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP or HTTPS listen address")
 	basePath := flag.String("base-path", "", "URL base path (for example /hub)")
@@ -87,6 +91,9 @@ func run() (runErr error) {
 	*basePath, err = config.NormalizeBasePath(*basePath)
 	if err != nil {
 		return err
+	}
+	if err := cfg.Auth.Validate(*basePath); err != nil {
+		return fmt.Errorf("load configuration: %w", err)
 	}
 
 	tlsConfig, err := loadServerTLS(cfg.Server.TLS)
@@ -168,9 +175,39 @@ func run() (runErr error) {
 		}
 	}
 	mux := http.NewServeMux()
+	var apiOptions []httpapi.Option
+	webOptions := web.Options{BasePath: *basePath, WorkspaceTitle: cfg.UI.WorkspaceTitle, LoginMessage: cfg.UI.LoginMessage, NetworkPathMode: cfg.Features.NetworkPathMode, OSNotificationsEnabled: &cfg.Notifications.OSNotificationsEnabled, AICanvasEnabled: &cfg.Features.AICanvasEnabled}
+	webOptions.IsAdmin = func(r *http.Request, userID string) bool {
+		return svc.RequireAdmin(r.Context(), userID) == nil
+	}
+	if cfg.Auth.ProviderEnabled() {
+		provider, err := oidcop.New(ctx, store, sessions, cfg.Auth.Provider, *basePath, logger)
+		if err != nil {
+			logger.Error("initialize OpenID Provider", "error", err)
+			return err
+		}
+		provider.Register(mux)
+		webOptions.ResolveLoginDestination = provider.LoginDestination
+		apiOptions = append(apiOptions, httpapi.WithApps(func(groups []string) []httpapi.AppLink {
+			apps := provider.Apps(groups)
+			links := make([]httpapi.AppLink, len(apps))
+			for i, app := range apps {
+				links[i] = httpapi.AppLink{ID: app.ID, Name: app.Name, Description: app.Description, URL: app.URL}
+			}
+			return links
+		}))
+		apiOptions = append(apiOptions, httpapi.WithOIDCClients(func() []httpapi.OIDCClientView {
+			views := make([]httpapi.OIDCClientView, len(cfg.Auth.Provider.Clients))
+			for i, c := range cfg.Auth.Provider.Clients {
+				views[i] = httpapi.OIDCClientView{ID: c.ID, Name: c.Name, Description: c.Description, LaunchURL: c.LaunchURL, RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs, AllowedGroups: c.AllowedGroups}
+			}
+			return views
+		}))
+		logger.Info("OpenID Provider enabled", "issuer", cfg.Auth.Provider.Issuer, "clients", len(cfg.Auth.Provider.Clients))
+	}
 	mux.Handle("/api/realtime", hub)
-	mux.Handle("/api/", httpapi.New(svc, sessions, logger))
-	mux.Handle("/", web.Handler(sessions, web.Options{BasePath: *basePath, WorkspaceTitle: cfg.UI.WorkspaceTitle, LoginMessage: cfg.UI.LoginMessage, NetworkPathMode: cfg.Features.NetworkPathMode, OSNotificationsEnabled: &cfg.Notifications.OSNotificationsEnabled, AICanvasEnabled: &cfg.Features.AICanvasEnabled}))
+	mux.Handle("/api/", httpapi.New(svc, sessions, logger, apiOptions...))
+	mux.Handle("/", web.Handler(sessions, webOptions))
 	server := &http.Server{Addr: *addr, Handler: web.Mount(*basePath, mux), ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	server.TLSConfig = tlsConfig
 	scheme := "http"

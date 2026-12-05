@@ -1,0 +1,104 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/masapico/minihub/internal/domain"
+	"github.com/masapico/minihub/internal/httpapi"
+	"github.com/masapico/minihub/internal/service"
+	"github.com/masapico/minihub/internal/storage/storetest"
+)
+
+func TestMeListsAppsForTheUsersGroups(t *testing.T) {
+	store, err := storetest.New(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []domain.User{{ID: "alice", Name: "Alice", Groups: []string{"org-shuno"}, Role: domain.RoleUser, Enabled: true}, {ID: "bob", Name: "Bob", Role: domain.RoleUser, Enabled: true}} {
+		u := u
+		if err := store.SaveUser(context.Background(), &u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps := func(groups []string) []httpapi.AppLink {
+		if slices.Contains(groups, "org-shuno") {
+			return []httpapi.AppLink{{ID: "hrns", Name: "duckhrns", URL: "/hrns/"}}
+		}
+		return nil
+	}
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil, httpapi.WithApps(apps))
+	var me struct {
+		Apps []httpapi.AppLink `json:"apps"`
+	}
+	if err := json.Unmarshal(request(t, handler, http.MethodGet, "/api/me", "alice", nil).Body.Bytes(), &me); err != nil || len(me.Apps) != 1 || me.Apps[0].URL != "/hrns/" {
+		t.Fatalf("alice apps=%v err=%v", me.Apps, err)
+	}
+	if body := request(t, handler, http.MethodGet, "/api/me", "bob", nil).Body.String(); strings.Contains(body, `"apps"`) {
+		t.Fatalf("bob sees apps: %s", body)
+	}
+}
+
+func TestAdminChangesAreAuditedWithoutBodies(t *testing.T) {
+	store, err := storetest.New(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.User{ID: "admin", Name: "Admin", Role: domain.RoleAdmin, Enabled: true}
+	if err := store.SaveUser(context.Background(), &admin); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	created := request(t, handler, http.MethodPost, "/api/users", "admin", map[string]any{"users": []map[string]string{{"id": "carol", "name": "Carol", "password": "secret-password-1", "email": "carol@example.lg.jp"}}})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
+	}
+	request(t, handler, http.MethodGet, "/api/users", "admin", nil)
+	out := logs.String()
+	if !strings.Contains(out, `"msg":"audit: admin request"`) || !strings.Contains(out, `"actorId":"admin"`) || !strings.Contains(out, `"status":201`) {
+		t.Fatalf("audit log missing: %s", out)
+	}
+	if strings.Contains(out, "secret-password-1") || strings.Contains(out, "carol@example.lg.jp") {
+		t.Fatalf("audit log leaked request body: %s", out)
+	}
+	if strings.Count(out, "audit: admin request") != 1 {
+		t.Fatalf("read request audited: %s", out)
+	}
+}
+
+func TestOIDCClientsAreListedOnlyToAdministrators(t *testing.T) {
+	store, err := storetest.New(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []domain.User{{ID: "admin", Name: "Admin", Role: domain.RoleAdmin, Enabled: true}, {ID: "bob", Name: "Bob", Role: domain.RoleUser, Enabled: true}} {
+		u := u
+		if err := store.SaveUser(context.Background(), &u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil)
+	if body := request(t, local, http.MethodGet, "/api/admin/oidc-clients", "admin", nil).Body.String(); strings.TrimSpace(body) != "[]" {
+		t.Fatalf("local mode clients=%s", body)
+	}
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil, httpapi.WithOIDCClients(func() []httpapi.OIDCClientView {
+		return []httpapi.OIDCClientView{{ID: "hrns", Name: "duckhrns", RedirectURIs: []string{"https://hub.example/hrns/cb"}}}
+	}))
+	if code := request(t, handler, http.MethodGet, "/api/admin/oidc-clients", "bob", nil).Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin status=%d", code)
+	}
+	body := request(t, handler, http.MethodGet, "/api/admin/oidc-clients", "admin", nil).Body.String()
+	if !strings.Contains(body, `"id":"hrns"`) || strings.Contains(strings.ToLower(body), "secret") {
+		t.Fatalf("admin clients=%s", body)
+	}
+	if code := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "admin", map[string]any{}).Code; code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status=%d", code)
+	}
+}
