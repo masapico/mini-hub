@@ -77,6 +77,7 @@
         grid-template-rows: auto auto minmax(0, 1fr);
     }
     .admin-pane[hidden] { display: none; }
+    .admin-nav a[hidden] { display: none; }
     .admin-pane-head {
         display: flex;
         align-items: flex-start;
@@ -103,10 +104,11 @@
     }
     .admin-create-panel form { max-width: 720px; padding: 16px 18px; }
     .admin-create-panel h3 { margin: 0 0 10px; font-size: var(--fs-md, 1rem); font-weight: 800; }
-    .admin-apps { padding: 18px 22px; overflow: auto; }
-    .admin-apps-table { font-size: var(--fs-xs); }
-    .admin-apps-table td { white-space: pre-line; overflow-wrap: anywhere; vertical-align: top; }
-    .admin-apps-table th { white-space: nowrap; }
+    /* Shown instead of the list and form when minihub is not an OpenID Provider. */
+    #appsDisabled { grid-column: 1 / -1; }
+    #appGroups optgroup { font-style: normal; }
+    /* A few short lines each; .field textarea is sized for message bodies. */
+    #appForm .field textarea { height: 5.5em; }
 
     @media (max-width: 860px) {
         body.admin-page { height: auto; overflow: visible; }

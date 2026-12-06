@@ -1,4 +1,5 @@
 // Real-server browser test for minihub as an OpenID Provider.
+// The client application is registered from the admin page (/admin#apps).
 // A minimal relying party (authorization code + PKCE, client_secret_basic)
 // runs inside this script; Chrome is driven over the DevTools protocol.
 //   go build -o /private/tmp/minihub-oidc ./cmd/minihub
@@ -10,7 +11,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import {spawn, execFileSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 
 const binary = process.argv[2] || '/private/tmp/minihub-oidc';
@@ -27,24 +28,20 @@ const hubPort = await freePort(), rpPort = await freePort();
 const hub = `http://127.0.0.1:${hubPort}`, rp = `http://127.0.0.1:${rpPort}`;
 const password = 'oidc-test-password';
 
-// The secret command prints the plain secret and its hash on the lines after the labels.
-const secretOutput = execFileSync(binary, ['oidc-client-secret'], {encoding: 'utf8'}).split('\n').map(line => line.trim());
-const clientSecret = secretOutput[1], secretHash = secretOutput[3];
-assert.match(secretHash, /^\$2[aby]\$/);
+// clients is a leftover from configurations of earlier versions: it must be
+// ignored (with a warning), not registered.
 fs.writeFileSync(path.join(temp, 'minihub.json'), JSON.stringify({
     version: 1,
     auth: {
         mode: 'provider',
         provider: {
             issuer: hub,
-            clients: [{
-                id: 'testrp', name: 'テストRP', secretHash,
-                redirectUris: [rp + '/cb'], postLogoutRedirectUris: [rp + '/bye'],
-                launchUrl: rp + '/start', description: '検証用アプリ', allowedGroups: ['apps'],
-            }],
+            clients: [{id: 'legacy', secretHash: '$2a$10$abcdefghijklmnopqrstuuJ0nR1E5m6nJ8Qx4YqkO7bWl8tEcV9yS', redirectUris: [rp + '/cb']}],
         },
     },
 }));
+// Set from the admin page once the client is registered.
+let clientSecret = '';
 
 // Minimal relying party. State lives in memory; it sets no cookies, because
 // cookies are shared across ports on 127.0.0.1.
@@ -106,6 +103,8 @@ await new Promise(resolve => rpServer.listen(rpPort, '127.0.0.1', resolve));
 const app = spawn(binary, ['-addr', `127.0.0.1:${hubPort}`, '-data', path.join(temp, 'data'), '-config', path.join(temp, 'minihub.json')],
     {cwd: temp, env: {...process.env, MINIHUB_ADMIN_PASSWORD: password}, stdio: ['ignore', 'pipe', 'pipe']});
 let serverLog = '';
+// minihub writes its own log to data/server.log; stdout and stderr carry only startup errors.
+const fileLog = () => { try { return fs.readFileSync(path.join(temp, 'data', 'server.log'), 'utf8'); } catch { return ''; } };
 app.stdout.on('data', chunk => { serverLog += chunk; });
 app.stderr.on('data', chunk => { serverLog += chunk; });
 let chrome, cdp;
@@ -138,9 +137,8 @@ try {
         {id: 'bob', name: 'Bob', password, role: 'user', groups: ['apps']},
         {id: 'carol', name: 'Carol', password, role: 'user', email: 'carol@example.lg.jp', groups: ['team']},
     ]});
-    const clients = await api(admin, '/api/admin/oidc-clients');
-    assert.equal(clients.length, 1);
-    assert.equal(JSON.stringify(clients).includes('$2'), false, 'client list must not expose the secret hash');
+    assert.deepEqual(await api(admin, '/api/admin/oidc-clients'), [], 'auth.provider.clients in the file must be ignored');
+    assert.match(fileLog(), /auth\.provider\.clients in the configuration file is ignored/);
 
     chrome = spawn(process.env.BROWSER_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', '--user-data-dir=' + path.join(temp, 'chrome'), 'about:blank'],
@@ -186,6 +184,33 @@ try {
         await run(`(id => { id('uid').value = ${JSON.stringify(userId)}; id('pw').value = ${JSON.stringify(password)}; id('loginForm').requestSubmit(); })(x => document.getElementById(x))`);
     };
     await send('Runtime.enable');
+    await send('Network.enable');
+
+    // Register the client application from the admin page; no restart follows.
+    await send('Page.navigate', {url: hub + '/login?next=' + encodeURIComponent('/admin#apps')});
+    await signIn('admin');
+    await wait("location.pathname === '/admin' && typeof S !== 'undefined' && S.me?.role === 'admin' && !document.getElementById('appForm').classList.contains('hidden')");
+    assert.equal(await run("document.querySelector('[data-pane-link=\"apps\"]').hidden"), false);
+    await run(`(id => {
+        id('appID').value = 'testrp';
+        id('appName').value = 'テストRP';
+        id('appDescription').value = '検証用アプリ';
+        id('appRedirects').value = ${JSON.stringify(rp + '/cb')};
+        id('appLogoutRedirects').value = ${JSON.stringify(rp + '/bye')};
+        id('appLaunchURL').value = ${JSON.stringify(rp + '/start')};
+        for (const option of id('appGroups').options) option.selected = option.value === 'apps';
+        id('appForm').requestSubmit();
+    })(x => document.getElementById(x))`);
+    await wait("!document.getElementById('appSecretNotice').classList.contains('hidden') && document.getElementById('createdAppSecret').value !== ''");
+    assert.equal(await run("document.getElementById('createdAppID').value"), 'testrp');
+    clientSecret = await run("document.getElementById('createdAppSecret').value");
+    assert.match(clientSecret, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(await run("location.hash"), '#apps/testrp');
+    const clients = await api(admin, '/api/admin/oidc-clients');
+    assert.deepEqual(clients.map(c => [c.id, c.enabled, c.allowedGroups]), [['testrp', true, ['apps']]]);
+    assert.equal(JSON.stringify(clients).includes('$2'), false, 'client list must not expose the secret hash');
+    await run("document.getElementById('dismissAppNotice').click()");
+    await send('Network.clearBrowserCookies');
 
     // Direct visit to the RP: hub login names the destination, then back to the RP.
     await send('Page.navigate', {url: rp + '/start'});
@@ -242,12 +267,20 @@ try {
     assert.equal(results.at(-1).claims?.sub, 'carol', JSON.stringify(results.at(-1)));
     assert.deepEqual(results.at(-1).userinfo.groups, ['team', 'apps']);
 
+    // Disabling the client from the admin API stops sign-in at once.
+    const registered = (await api(admin, '/api/admin/oidc-clients'))[0];
+    await api(admin, '/api/admin/oidc-clients/testrp', 'PUT', {...registered, enabled: false});
+    await send('Page.navigate', {url: rp + '/start'});
+    await wait(`location.origin === ${JSON.stringify(hub)}`);
+    assert.equal(results.length, beforeGroupSignIn + 1, 'a disabled client must not receive a code');
+
     assert.equal(results.some(entry => entry.failure), false, JSON.stringify(results));
     assert.deepEqual(errors, []);
-    assert.equal(serverLog.includes(clientSecret), false, 'server log must not contain the client secret');
-    console.log('OpenID Provider browser scenarios passed (login destination, SSO, app menu, logout, access_denied, role through a group).');
+    assert.match(fileLog(), /audit: admin request/);
+    assert.equal((serverLog + fileLog()).includes(clientSecret), false, 'server log must not contain the client secret');
+    console.log('OpenID Provider browser scenarios passed (registration from the admin page, login destination, SSO, app menu, logout, access_denied, role through a group, disabling).');
 } catch (error) {
-    console.error(serverLog);
+    console.error(serverLog + fileLog());
     throw error;
 } finally {
     cdp?.close();

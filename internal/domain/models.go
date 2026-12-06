@@ -68,6 +68,24 @@ type OIDCKey struct {
 	RetiredAt       *time.Time `json:"retiredAt,omitempty"`
 }
 
+// OIDCClient is an application registered with the built-in OpenID Provider
+// from the admin page. Only the bcrypt hash of the client secret is stored.
+type OIDCClient struct {
+	Version                int       `json:"version"`
+	ID                     string    `json:"id"`
+	Name                   string    `json:"name"`
+	Description            string    `json:"description,omitempty"`
+	SecretHash             string    `json:"secretHash,omitempty"`
+	RedirectURIs           []string  `json:"redirectUris"`
+	PostLogoutRedirectURIs []string  `json:"postLogoutRedirectUris,omitempty"`
+	LaunchURL              string    `json:"launchUrl,omitempty"`
+	AllowedGroups          []string  `json:"allowedGroups,omitempty"`
+	Enabled                bool      `json:"enabled"`
+	CreatedBy              string    `json:"createdBy"`
+	CreatedAt              time.Time `json:"createdAt"`
+	UpdatedAt              time.Time `json:"updatedAt"`
+}
+
 type ChannelType string
 
 const (

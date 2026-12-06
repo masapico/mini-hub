@@ -8,17 +8,17 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
-	"github.com/masapico/minihub/internal/config"
+	"github.com/masapico/minihub/internal/domain"
 )
 
-// client is a confidential web application registered in minihub.json.
+// client is a confidential web application registered from the admin page.
 type client struct {
-	cfg      config.OIDCClient
+	cfg      domain.OIDCClient
 	basePath string
 	idTTL    time.Duration
 }
 
-func newClient(cfg config.OIDCClient, basePath string, idTTL time.Duration) *client {
+func newClient(cfg domain.OIDCClient, basePath string, idTTL time.Duration) *client {
 	return &client{cfg: cfg, basePath: basePath, idTTL: idTTL}
 }
 

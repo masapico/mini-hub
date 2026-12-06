@@ -4,7 +4,7 @@
 // users, groups, sessions and SQLite storage.
 //
 // Only the authorization code flow with PKCE (S256) for confidential clients
-// registered in minihub.json is supported. There are no refresh tokens,
+// registered from the admin page (stored in SQLite) is supported. There are no refresh tokens,
 // consent screens, dynamic registration or implicit flow.
 package oidcop
 
@@ -126,7 +126,13 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		p.errorPage(w, http.StatusBadRequest, "ログインの受付が期限切れになったか、見つかりません。利用するアプリの画面から、もう一度開いてください。")
 		return
 	}
-	c := p.storage.clients[req.GetClientID()]
+	c, err := p.storage.client(r.Context(), req.GetClientID())
+	if err != nil {
+		// The client was deleted or disabled after the request started.
+		_ = p.storage.DeleteAuthRequest(r.Context(), req.ID)
+		p.errorPage(w, http.StatusBadRequest, "このアプリは現在ログイン連携が無効になっています。管理者に連絡してください。")
+		return
+	}
 	promptNone := slices.Contains(req.Request.Prompt, oidc.PromptNone)
 	info, err := p.sessions.Session(r)
 	needLogin := err != nil
@@ -191,7 +197,11 @@ func (p *Provider) LoginDestination(next string) string {
 	if !ok {
 		return ""
 	}
-	return p.storage.clients[req.GetClientID()].cfg.Name
+	c, err := p.storage.client(context.Background(), req.GetClientID())
+	if err != nil {
+		return ""
+	}
+	return c.cfg.Name
 }
 
 // App is a client application offered in the minihub "アプリ" menu.
@@ -199,16 +209,20 @@ type App struct {
 	ID, Name, Description, URL string
 }
 
-// Apps returns, in configuration order, the clients with a launchUrl that a
+// Apps returns, ordered by name, the enabled clients with a launchUrl that a
 // member of groups may sign in to.
-func (p *Provider) Apps(groups []string) []App {
+func (p *Provider) Apps(ctx context.Context, groups []string) ([]App, error) {
+	clients, err := p.storage.clients(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var apps []App
-	for _, c := range p.storage.order {
+	for _, c := range clients {
 		if c.cfg.LaunchURL != "" && c.allows(groups) {
 			apps = append(apps, App{ID: c.cfg.ID, Name: c.cfg.Name, Description: c.cfg.Description, URL: c.cfg.LaunchURL})
 		}
 	}
-	return apps
+	return apps, nil
 }
 
 type httpExchangeKey struct{}

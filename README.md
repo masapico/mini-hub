@@ -68,7 +68,7 @@ flowchart TB
 - **無停止（ホット）バックアップ**：稼働中のSQLiteスナップショット抽出とS3暗号化バックアップ対応
 - **保存期間管理**：設定した日数または指定日による停止中の投稿物理削除
 - **管理画面（`/admin`）**：ユーザー・グループ（所属／役割）・チャンネル・AI設定・Webhook・連携アプリを別ページで管理。直リンク・再読み込みで選択を保持し、管理操作はサーバーログに監査記録
-- **業務アプリへのログイン連携（OpenID Connect）**：`auth.mode: "provider"` でminihubがOPになり、同じサイトの業務アプリがminihubのユーザーでログイン。サイドバーの「アプリ」メニューから開ける（[管理者マニュアル](docs/admin-manual.md#業務アプリのログイン連携openid-connect)）
+- **業務アプリへのログイン連携（OpenID Connect）**：`auth.mode: "provider"` でminihubがOPになり、同じサイトの業務アプリがminihubのユーザーでログイン。連携アプリは管理画面で登録・変更し、再起動なしで反映。サイドバーの「アプリ」メニューから開ける（[管理者マニュアル](docs/admin-manual.md#業務アプリのログイン連携openid-connect)）
 
 ## AI連携
 
@@ -203,7 +203,7 @@ macOS／Linux：
 powershell.exe -ExecutionPolicy Bypass -NoProfile -File scripts/backup.ps1 -BucketName "my-backup-bucket"
 ```
 
-OpenID Providerを有効にしている場合、署名鍵もデータベースに入るため、バックアップは機密情報として保管してください。
+OpenID Providerを有効にしている場合、署名鍵と連携アプリの登録（シークレットのハッシュを含む）もデータベースに入るため、バックアップは機密情報として保管してください。
 
 単体CLIでのDBスナップショット作成（`minihub backup -config minihub.json -out backup.db`）や、設定・タスクスケジューラ登録・復元の詳細は[管理者マニュアル](docs/admin-manual.md)を参照してください。
 

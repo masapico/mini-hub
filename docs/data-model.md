@@ -144,6 +144,10 @@ erDiagram
         text id PK
         json data
     }
+    oidc_clients {
+        text id PK
+        json data
+    }
     schedules {
         text id PK
         json data
@@ -257,9 +261,9 @@ erDiagram
     channels ||--o{ withdrawals : "channel_id"
 ```
 
-図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`schedules`・`polls`・`ai_accounts`・`webhooks`・`oidc_keys` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
+図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`schedules`・`polls`・`ai_accounts`・`webhooks`・`oidc_keys`・`oidc_clients` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
 
-`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と回答イベント表は履歴、`reactions` はリアクションの現在状態を持ちます。SQLiteスキーマは現行の `PRAGMA user_version=9` です。
+`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と回答イベント表は履歴、`reactions` はリアクションの現在状態を持ちます。SQLiteスキーマは現行の `PRAGMA user_version=10` です。
 
 ## 保存構成（SQLite）
 
@@ -283,6 +287,16 @@ erDiagram
 ```
 
 引退した鍵は `retiredAt` を持ち、引退後24時間はJWKSに残ります。秘密鍵を含むため、DBとそのバックアップは機密情報として扱います。
+
+## OpenID Providerの連携アプリ（`oidc_clients`）
+
+スキーマv10で追加したテーブルで、1行が管理画面で登録した1つの連携アプリ（RP）です。`id` はクライアントID、`data` は次のJSONです。
+
+```json
+{"version":1,"id":"hrns","name":"人事システム","description":"…","secretHash":"$2a$10$…","redirectUris":["https://portal.intra.example.co.jp/hrns/auth/callback"],"postLogoutRedirectUris":["https://portal.intra.example.co.jp/hrns/"],"launchUrl":"/hrns/","allowedGroups":["hrns-admin"],"enabled":true,"createdBy":"admin","createdAt":"<RFC3339日時>","updatedAt":"<RFC3339日時>"}
+```
+
+`secretHash` はクライアントシークレットのbcryptハッシュで、APIの応答には含めません。`description`、`postLogoutRedirectUris`、`launchUrl`、`allowedGroups` は省略可能です。`enabled` が `false` の連携アプリは、ログイン・トークン・ユーザー情報の要求をすべて拒否し、「アプリ」メニューにも出ません。
 
 メッセージの添付ファイルメタデータ（`messages.attachments` 列）には、ファイルID・ファイル名・サイズのみがJSON配列として保存され、サーバーホスト内には実体ファイルは保持されません。
 

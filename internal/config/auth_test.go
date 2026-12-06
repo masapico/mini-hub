@@ -1,20 +1,13 @@
 package config
 
-import "testing"
-
-const testHash = "$2a$10$abcdefghijklmnopqrstuuJ0nR1E5m6nJ8Qx4YqkO7bWl8tEcV9yS"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func validProvider() Auth {
-	return Auth{Mode: AuthModeProvider, Provider: &OIDCProvider{
-		Issuer: "https://hub.example.lg.jp/hub",
-		Clients: []OIDCClient{{
-			ID: "hrns", Name: "duckhrns", SecretHash: testHash,
-			RedirectURIs:           []string{"https://hub.example.lg.jp/hrns/auth/callback"},
-			PostLogoutRedirectURIs: []string{"https://hub.example.lg.jp/hrns/"},
-			LaunchURL:              "/hrns/",
-			AllowedGroups:          []string{"org-shuno"},
-		}},
-	}}
+	return Auth{Mode: AuthModeProvider, Provider: &OIDCProvider{Issuer: "https://hub.example.lg.jp/hub"}}
 }
 
 func TestAuthDefaultsToLocal(t *testing.T) {
@@ -39,17 +32,6 @@ func TestAuthProviderValidation(t *testing.T) {
 		"http issuer":          func(a *Auth) { a.Provider.Issuer = "http://hub.example.lg.jp/hub" },
 		"issuer query":         func(a *Auth) { a.Provider.Issuer = "https://hub.example.lg.jp/hub?x=1" },
 		"ttl too long":         func(a *Auth) { a.Provider.IDTokenTTL = "2h" },
-		"no clients":           func(a *Auth) { a.Provider.Clients = nil },
-		"bad client id":        func(a *Auth) { a.Provider.Clients[0].ID = "duck hrns" },
-		"duplicate client":     func(a *Auth) { a.Provider.Clients = append(a.Provider.Clients, a.Provider.Clients[0]) },
-		"plain secret":         func(a *Auth) { a.Provider.Clients[0].SecretHash = "secret" },
-		"no redirect":          func(a *Auth) { a.Provider.Clients[0].RedirectURIs = nil },
-		"relative redirect":    func(a *Auth) { a.Provider.Clients[0].RedirectURIs = []string{"/hrns/auth/callback"} },
-		"fragment redirect":    func(a *Auth) { a.Provider.Clients[0].RedirectURIs = []string{"https://h/cb#x"} },
-		"http redirect":        func(a *Auth) { a.Provider.Clients[0].RedirectURIs = []string{"http://h.example/cb"} },
-		"bad logout redirect":  func(a *Auth) { a.Provider.Clients[0].PostLogoutRedirectURIs = []string{"javascript:alert(1)"} },
-		"protocol-relative":    func(a *Auth) { a.Provider.Clients[0].LaunchURL = "//evil.example/" },
-		"bad group":            func(a *Auth) { a.Provider.Clients[0].AllowedGroups = []string{"収納課"} },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -65,16 +47,58 @@ func TestAuthProviderValidation(t *testing.T) {
 func TestAuthProviderAllowsLoopbackHTTPForDevelopment(t *testing.T) {
 	a := validProvider()
 	a.Provider.Issuer = "http://127.0.0.1:8080/hub"
-	a.Provider.Clients[0].RedirectURIs = []string{"http://localhost:9000/callback"}
 	if err := a.Validate("/hub"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestAuthClientNameDefaultsToID(t *testing.T) {
-	a := validProvider()
-	a.Provider.Clients[0].Name = "  "
-	if err := a.Validate("/hub"); err != nil || a.Provider.Clients[0].Name != "hrns" {
-		t.Fatalf("name=%q err=%v", a.Provider.Clients[0].Name, err)
+func TestOIDCClientURLValidation(t *testing.T) {
+	for _, ok := range []string{"https://hub.example.lg.jp/hrns/auth/callback", "http://localhost:9000/callback", "http://127.0.0.1/cb"} {
+		if err := ValidateOIDCRedirectURI(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"/hrns/auth/callback", "https://h/cb#x", "http://h.example/cb", "javascript:alert(1)", "https://user:pw@h.example/cb"} {
+		if err := ValidateOIDCRedirectURI(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	for _, ok := range []string{"/hrns/", "https://apps.example.lg.jp/"} {
+		if err := ValidateOIDCLaunchURL(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"//evil.example/", `/\evil`, "javascript:alert(1)", "http://h.example/"} {
+		if err := ValidateOIDCLaunchURL(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	for id, want := range map[string]bool{"hrns": true, "org_shuno-1": true, "duck hrns": false, "収納課": false, "-x": false, "": false} {
+		if ValidOIDCClientID(id) != want {
+			t.Errorf("ValidOIDCClientID(%q) != %v", id, want)
+		}
+	}
+}
+
+// Configuration files written for earlier versions list clients under
+// auth.provider.clients. They must still load; the clients are ignored.
+func TestLegacyClientsAreAcceptedAndIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "minihub.json")
+	body := `{"version":1,"auth":{"mode":"provider","provider":{"issuer":"https://hub.example.lg.jp","clients":[{"id":"hrns","secretHash":"x","redirectUris":["https://h/cb"]}]}}}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Auth.Validate(""); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Auth.Provider.HasLegacyClients() {
+		t.Fatal("legacy clients not detected")
+	}
+	if (&OIDCProvider{}).HasLegacyClients() || (&OIDCProvider{LegacyClients: []byte("[]")}).HasLegacyClients() {
+		t.Fatal("empty clients reported as legacy clients")
 	}
 }

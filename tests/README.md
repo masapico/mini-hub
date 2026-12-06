@@ -32,7 +32,7 @@ node tests/base-path-browser.cjs .tmp/minihub-base-path.exe
 
 ### OpenID Provider
 
-`oidc-login-browser.mjs` は一時データの実サーバーを `auth.mode: "provider"` で起動し、スクリプト内の最小の業務アプリ（認可コード＋PKCE、`client_secret_basic`）とChromeで検証します。業務アプリを直接開いたときのログイン画面の行き先表示、ログイン後の復帰、IDトークンとUserInfoのクレーム（メールアドレスのない利用者に `email` が載らないこと）、「アプリ」メニュー、ログイン済みでのシングルサインオン、RP-Initiated Logout、`allowedGroups` 外の利用者への `access_denied`、ロールに所属グループを割り当てた後のグループ経由のログインと `groups` クレーム、管理APIとサーバーログにシークレットが出ないことを確認します。npmパッケージは不要です。`BROWSER_PATH` でChromium系ブラウザを指定できます。
+`oidc-login-browser.mjs` は一時データの実サーバーを `auth.mode: "provider"` で起動し、スクリプト内の最小の業務アプリ（認可コード＋PKCE、`client_secret_basic`）とChromeで検証します。設定ファイルの `auth.provider.clients` が無視されて警告ログが出ること、管理画面（`/admin#apps`）からの連携アプリ登録とシークレットの一度だけの表示、業務アプリを直接開いたときのログイン画面の行き先表示、ログイン後の復帰、IDトークンとUserInfoのクレーム（メールアドレスのない利用者に `email` が載らないこと）、「アプリ」メニュー、ログイン済みでのシングルサインオン、RP-Initiated Logout、`allowedGroups` 外の利用者への `access_denied`、ロールに所属グループを割り当てた後のグループ経由のログインと `groups` クレーム、連携アプリを無効にした直後にログインできなくなること、管理APIとサーバーログ（`data/server.log`）にシークレットが出ないことを確認します。npmパッケージは不要です。`BROWSER_PATH` でChromium系ブラウザを指定できます。
 
 ```bash
 go build -o /private/tmp/minihub-oidc ./cmd/minihub

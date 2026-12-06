@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -26,29 +27,29 @@ const (
 
 type OIDCProvider struct {
 	// Issuer is the external URL of minihub, including server.basePath.
-	Issuer     string       `json:"issuer"`
-	IDTokenTTL string       `json:"idTokenTTL,omitempty"`
-	Clients    []OIDCClient `json:"clients"`
+	Issuer     string `json:"issuer"`
+	IDTokenTTL string `json:"idTokenTTL,omitempty"`
+	// LegacyClients holds auth.provider.clients from older configurations.
+	// Client applications are registered from the admin page and stored in
+	// SQLite; this key is accepted so that such files still load, and ignored.
+	LegacyClients json.RawMessage `json:"clients,omitempty"`
 }
 
-type OIDCClient struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	// SecretHash is a bcrypt hash; `minihub oidc-client-secret` prints one.
-	SecretHash             string   `json:"secretHash"`
-	RedirectURIs           []string `json:"redirectUris"`
-	PostLogoutRedirectURIs []string `json:"postLogoutRedirectUris,omitempty"`
-	// LaunchURL is opened from the "アプリ" menu. Empty hides the client.
-	LaunchURL   string `json:"launchUrl,omitempty"`
-	Description string `json:"description,omitempty"`
-	// AllowedGroups limits sign-in to members of these groups. Empty allows everyone.
-	AllowedGroups []string `json:"allowedGroups,omitempty"`
-}
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-var (
-	clientIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	bcryptHashPattern = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
-)
+// ValidOIDCClientID reports whether id is a valid client (or group) ID: 1-64
+// ASCII letters, digits, '_' or '-', not starting with '_' or '-'.
+func ValidOIDCClientID(id string) bool { return idPattern.MatchString(id) }
+
+// HasLegacyClients reports whether the configuration still lists clients
+// under auth.provider.clients.
+func (p *OIDCProvider) HasLegacyClients() bool {
+	if p == nil {
+		return false
+	}
+	raw := strings.TrimSpace(string(p.LegacyClients))
+	return raw != "" && raw != "null" && raw != "[]"
+}
 
 // ParsedIDTokenTTL returns the ID token lifetime, 5 minutes by default.
 func (p *OIDCProvider) ParsedIDTokenTTL() time.Duration {
@@ -99,55 +100,13 @@ func (a *Auth) Validate(basePath string) error {
 			return errors.New("auth.provider.idTokenTTL must be a duration between 1m and 1h")
 		}
 	}
-	if len(p.Clients) == 0 {
-		return errors.New("auth.provider.clients must register at least one client")
-	}
-	seen := map[string]bool{}
-	for i := range p.Clients {
-		c := &p.Clients[i]
-		field := fmt.Sprintf("auth.provider.clients[%d]", i)
-		if !clientIDPattern.MatchString(c.ID) {
-			return fmt.Errorf("%s.id must be 1-64 ASCII letters, digits, '_' or '-'", field)
-		}
-		if seen[c.ID] {
-			return fmt.Errorf("%s.id %q is duplicated", field, c.ID)
-		}
-		seen[c.ID] = true
-		c.Name = strings.TrimSpace(c.Name)
-		if c.Name == "" {
-			c.Name = c.ID
-		}
-		if !bcryptHashPattern.MatchString(c.SecretHash) {
-			return fmt.Errorf("%s.secretHash must be a bcrypt hash (generate one with `minihub oidc-client-secret`)", field)
-		}
-		if len(c.RedirectURIs) == 0 {
-			return fmt.Errorf("%s.redirectUris must not be empty", field)
-		}
-		for _, raw := range c.RedirectURIs {
-			if err := validateRedirectURI(raw); err != nil {
-				return fmt.Errorf("%s.redirectUris: %w", field, err)
-			}
-		}
-		for _, raw := range c.PostLogoutRedirectURIs {
-			if err := validateRedirectURI(raw); err != nil {
-				return fmt.Errorf("%s.postLogoutRedirectUris: %w", field, err)
-			}
-		}
-		if c.LaunchURL != "" {
-			if err := validateLaunchURL(c.LaunchURL); err != nil {
-				return fmt.Errorf("%s.launchUrl: %w", field, err)
-			}
-		}
-		for _, group := range c.AllowedGroups {
-			if !clientIDPattern.MatchString(group) {
-				return fmt.Errorf("%s.allowedGroups: %q is not a valid group ID", field, group)
-			}
-		}
-	}
 	return nil
 }
 
-func validateRedirectURI(raw string) error {
+// ValidateOIDCRedirectURI checks a redirect or post-logout redirect URI of a
+// client application: absolute, without fragment or credentials, https
+// (http only for localhost).
+func ValidateOIDCRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.Fragment != "" || strings.Contains(raw, "#") || u.User != nil {
 		return fmt.Errorf("%q must be an absolute URL without fragment or credentials", raw)
@@ -158,12 +117,12 @@ func validateRedirectURI(raw string) error {
 	return nil
 }
 
-// validateLaunchURL accepts a same-host absolute path ("/hrns/") or an https URL.
-func validateLaunchURL(raw string) error {
+// ValidateOIDCLaunchURL accepts a same-host absolute path ("/hrns/") or an https URL.
+func ValidateOIDCLaunchURL(raw string) error {
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") && !strings.Contains(raw, `\`) {
 		return nil
 	}
-	if err := validateRedirectURI(raw); err != nil {
+	if err := ValidateOIDCRedirectURI(raw); err != nil {
 		return fmt.Errorf("%q must be a path starting with '/' or an https URL", raw)
 	}
 	return nil

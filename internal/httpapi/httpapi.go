@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +57,10 @@ type API struct {
 	service *service.Service
 	auth    Authenticator
 	logger  *slog.Logger
-	apps    func(groups []string) []AppLink
-	clients func() []OIDCClientView
+	apps    func(ctx context.Context, groups []string) ([]AppLink, error)
+	// oidcClients enables managing OpenID Connect client applications; it is
+	// set when minihub runs as an OpenID Provider.
+	oidcClients bool
 }
 
 // auditedRequest reports whether a request changes users, groups or admin
@@ -96,25 +99,14 @@ type AppLink struct {
 type Option func(*API)
 
 // WithApps lists the applications a person with the given groups may open.
-func WithApps(apps func(groups []string) []AppLink) Option {
+func WithApps(apps func(ctx context.Context, groups []string) ([]AppLink, error)) Option {
 	return func(a *API) { a.apps = apps }
 }
 
-// OIDCClientView is a registered OpenID Connect client as the admin page
-// shows it. It never carries the secret hash.
-type OIDCClientView struct {
-	ID                     string   `json:"id"`
-	Name                   string   `json:"name"`
-	Description            string   `json:"description,omitempty"`
-	LaunchURL              string   `json:"launchUrl,omitempty"`
-	RedirectURIs           []string `json:"redirectUris"`
-	PostLogoutRedirectURIs []string `json:"postLogoutRedirectUris,omitempty"`
-	AllowedGroups          []string `json:"allowedGroups,omitempty"`
-}
-
-// WithOIDCClients lists the configured clients for administrators.
-func WithOIDCClients(clients func() []OIDCClientView) Option {
-	return func(a *API) { a.clients = clients }
+// WithOIDCClientAdmin lets administrators register, edit and delete OpenID
+// Connect client applications under /api/admin/oidc-clients.
+func WithOIDCClientAdmin() Option {
+	return func(a *API) { a.oidcClients = true }
 }
 
 func New(svc *service.Service, auth Authenticator, logger *slog.Logger, options ...Option) http.Handler {
@@ -309,12 +301,36 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(parts) == 3 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "oidc-clients" {
-		if r.Method != http.MethodGet {
-			a.methodNotAllowed(w, http.MethodGet)
+	if path == "api/admin/oidc-clients" {
+		switch r.Method {
+		case http.MethodGet:
+			a.listOIDCClients(w, r, userID)
+		case http.MethodPost:
+			a.createOIDCClient(w, r, userID)
+		default:
+			a.methodNotAllowed(w, http.MethodGet, http.MethodPost)
+		}
+		return
+	}
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "oidc-clients" && parts[3] != "" {
+		switch r.Method {
+		case http.MethodGet:
+			a.getOIDCClient(w, r, userID, parts[3])
+		case http.MethodPut:
+			a.updateOIDCClient(w, r, userID, parts[3])
+		case http.MethodDelete:
+			a.deleteOIDCClient(w, r, userID, parts[3])
+		default:
+			a.methodNotAllowed(w, http.MethodGet, http.MethodPut, http.MethodDelete)
+		}
+		return
+	}
+	if len(parts) == 5 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "oidc-clients" && parts[3] != "" && parts[4] == "regenerate-secret" {
+		if r.Method != http.MethodPost {
+			a.methodNotAllowed(w, http.MethodPost)
 			return
 		}
-		a.listOIDCClients(w, r, userID)
+		a.regenerateOIDCClientSecret(w, r, userID, parts[3])
 		return
 	}
 	if len(parts) == 4 && parts[0] == "api" && parts[1] == "admin" && parts[2] == "ai-accounts" && parts[3] != "" {
@@ -718,8 +734,16 @@ func (a *API) userAccess(w http.ResponseWriter, r *http.Request, actorID, userID
 		return
 	}
 	view := userAccessView{UserAccess: access, Apps: []UserAppAccess{}}
-	if a.clients != nil {
-		for _, client := range a.clients() {
+	if a.oidcClients {
+		clients, err := a.service.ListAdminOIDCClients(r.Context(), actorID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		for _, client := range clients {
+			if !client.Enabled {
+				continue
+			}
 			app := UserAppAccess{ID: client.ID, Name: client.Name, Everyone: len(client.AllowedGroups) == 0}
 			for _, group := range client.AllowedGroups {
 				if slices.Contains(access.EffectiveGroups, group) {
@@ -811,6 +835,9 @@ type userResponse struct {
 
 type capabilities struct {
 	SelfPasswordChange bool `json:"selfPasswordChange"`
+	// OIDCProvider tells the admin page that client applications can be
+	// registered (minihub runs as an OpenID Provider).
+	OIDCProvider bool `json:"oidcProvider,omitempty"`
 }
 
 // userView is used only for the admin user list and the caller's own
@@ -851,14 +878,17 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := userView(user, csrf)
-	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
+	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled(), OIDCProvider: a.oidcClients}
 	if a.apps != nil {
 		groups, err := a.service.EffectiveGroups(r.Context(), user)
 		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		view.Apps = a.apps(groups)
+		if view.Apps, err = a.apps(r.Context(), groups); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	a.writeJSON(w, http.StatusOK, view)
 }
@@ -889,14 +919,17 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, userID string) {
 		csrf, _ = sessionAuth.CSRFToken(r)
 	}
 	view := userView(user, csrf)
-	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled()}
+	view.Capabilities = &capabilities{SelfPasswordChange: a.service.SelfPasswordChangeEnabled(), OIDCProvider: a.oidcClients}
 	if a.apps != nil {
 		groups, err := a.service.EffectiveGroups(r.Context(), user)
 		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		view.Apps = a.apps(groups)
+		if view.Apps, err = a.apps(r.Context(), groups); err != nil {
+			a.writeError(w, err)
+			return
+		}
 	}
 	a.writeJSON(w, http.StatusOK, view)
 }
@@ -1512,13 +1545,20 @@ func (a *API) adminAIUsage(w http.ResponseWriter, r *http.Request, userID string
 
 
 func (a *API) listOIDCClients(w http.ResponseWriter, r *http.Request, userID string) {
-	if err := a.service.RequireAdmin(r.Context(), userID); err != nil {
-		a.writeError(w, err)
+	if !a.oidcClients {
+		// Local mode: there are no client applications, but the admin page
+		// still asks for them when it shows role groups.
+		if err := a.service.RequireAdmin(r.Context(), userID); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, []domain.OIDCClient{})
 		return
 	}
-	clients := []OIDCClientView{}
-	if a.clients != nil {
-		clients = append(clients, a.clients()...)
+	clients, err := a.service.ListAdminOIDCClients(r.Context(), userID)
+	if err != nil {
+		a.writeError(w, err)
+		return
 	}
 	a.writeJSON(w, http.StatusOK, clients)
 }

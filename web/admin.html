@@ -118,7 +118,35 @@
     </form>
   </section>
 </div></section>
-<section class="admin-pane" id="pane-apps" aria-labelledby="appsTitle" hidden><header class="admin-pane-head"><div><h2 id="appsTitle">連携アプリ（OpenID Connect）</h2><p class="muted mb-0">minihub でログインする業務アプリの一覧です。登録・変更は設定ファイル（minihub.json の auth.provider.clients）で行い、再起動で反映します。</p></div></header><div class="admin-pane-body admin-apps"><p id="appsEmpty" class="group-empty hidden">連携アプリは登録されていません。auth.mode が "provider" のときに表示されます。</p><div id="appsTableWrap" class="table-responsive hidden"><table class="table admin-apps-table"><thead><tr><th scope="col">アプリ</th><th scope="col">アプリメニューのURL</th><th scope="col">ログインできるロール・グループ</th><th scope="col">戻り先URL</th><th scope="col">ログアウト後のURL</th></tr></thead><tbody id="appsTable"></tbody></table></div></div></section>
+<section class="admin-pane" id="pane-apps" aria-labelledby="appsTitle" hidden><header class="admin-pane-head"><div><h2 id="appsTitle">連携アプリ（OpenID Connect）</h2><p class="muted mb-0">minihub のアカウントでログインする業務アプリを登録します。変更は保存した時点で反映され、再起動は不要です。</p></div></header><div class="admin-pane-body group-manager">
+  <p id="appsDisabled" class="group-empty hidden">連携アプリは、設定ファイルで auth.mode を "provider" にして起動しているときに登録できます。</p>
+  <aside class="group-browser" id="appsBrowser"><label class="user-search"><span class="muted dads-support-text">登録済みアプリ</span><input class="form-control dads-input-text" id="appSearch" type="search" placeholder="名前またはIDで検索" autocomplete="off"></label><div class="group-browser-actions"><span class="user-count" id="appCount"></span><button class="btn btn-primary dads-button dads-button--primary btn-sm" id="newApp" type="button">新規登録</button></div><div id="appList" class="grouplist"></div></aside>
+  <section class="group-detail" id="appsDetail">
+    <div id="appEmpty" class="group-empty">左の一覧からアプリを選択するか、「新規登録」を押してください。</div>
+    <div id="appSecretNotice" class="webhook-notice-card hidden">
+      <div class="alert alert-warning mb-3" role="alert">
+        <strong>⚠️ クライアントシークレットは今しか表示されません</strong><br>再表示できません。連携アプリの設定に入力し、安全な場所に保管してください。分からなくなった場合は再発行してください。
+      </div>
+      <div class="field mb-3"><label class="dads-label" for="createdAppID">クライアントID</label><div class="input-group"><input class="form-control dads-input-text font-monospace small" id="createdAppID" readonly><button class="btn btn-outline-secondary dads-button dads-button--secondary" id="copyAppID" type="button">コピー</button></div></div>
+      <div class="field mb-3"><label class="dads-label" for="createdAppSecret">クライアントシークレット</label><div class="input-group"><input class="form-control dads-input-text font-monospace small" id="createdAppSecret" readonly><button class="btn btn-outline-secondary dads-button dads-button--secondary" id="copyAppSecret" type="button">コピー</button></div></div>
+      <div class="field mb-3"><label class="dads-label" for="createdAppDiscovery">ディスカバリーURL（参考）</label><div class="input-group"><input class="form-control dads-input-text font-monospace small" id="createdAppDiscovery" readonly><button class="btn btn-outline-secondary dads-button dads-button--secondary" id="copyAppDiscovery" type="button">コピー</button></div><small class="muted dads-support-text">リバースプロキシ経由で公開している場合は、設定ファイルの auth.provider.issuer に「/.well-known/openid-configuration」を付けたURLを使ってください。</small></div>
+      <button class="btn btn-outline-secondary dads-button dads-button--secondary btn-sm" id="dismissAppNotice" type="button">設定画面に戻る</button>
+    </div>
+    <form id="appForm" class="hidden">
+      <div class="group-detail-head"><div><h3 id="appDetailTitle">連携アプリ設定</h3><span class="muted" id="appDetailID"></span></div><button class="btn btn-outline-danger dads-button dads-button--danger btn-sm hidden" id="deleteApp" type="button">このアプリを削除</button></div>
+      <div class="field" id="appIDField"><label class="dads-label" for="appID">クライアントID<span class="badge-required" aria-hidden="true">必須</span></label><input class="form-control dads-input-text" id="appID" maxlength="64" autocomplete="off"><small class="muted dads-support-text">半角英数字で始め、半角英数字・「_」「-」を使用（1〜64文字）。登録後は変更できません。</small></div>
+      <div class="field"><label class="dads-label" for="appName">表示名</label><input class="form-control dads-input-text" id="appName" maxlength="100" placeholder="例：人事システム"><small class="muted dads-support-text">ログイン画面と「アプリ」メニューに表示します。空欄ならクライアントIDを使います。</small></div>
+      <div class="field"><label class="dads-label" for="appDescription">説明（任意）</label><textarea class="form-control dads-textarea" id="appDescription" rows="2" maxlength="500" placeholder="「アプリ」メニューのツールチップに表示します"></textarea></div>
+      <div class="field"><label class="dads-label" for="appRedirects">リダイレクトURI<span class="badge-required" aria-hidden="true">必須</span></label><textarea class="form-control dads-textarea font-monospace small" id="appRedirects" rows="2" placeholder="https://hub.example.lg.jp/hrns/auth/callback"></textarea><small class="muted dads-support-text">1行に1つ。連携アプリが送る redirect_uri と完全一致させます。https のみ（localhost は http 可）。</small></div>
+      <div class="field"><label class="dads-label" for="appLogoutRedirects">ログアウト後のリダイレクトURI（任意）</label><textarea class="form-control dads-textarea font-monospace small" id="appLogoutRedirects" rows="2" placeholder="https://hub.example.lg.jp/hrns/"></textarea><small class="muted dads-support-text">1行に1つ。</small></div>
+      <div class="field"><label class="dads-label" for="appLaunchURL">「アプリ」メニューのURL（任意）</label><input class="form-control dads-input-text" id="appLaunchURL" maxlength="2048" placeholder="/hrns/"><small class="muted dads-support-text">「/」で始まるパスか https のURL。空欄ならメニューに表示しません。</small></div>
+      <div class="field"><label class="dads-label" for="appGroups">ログインできるロール・グループ</label><select class="form-select dads-select" id="appGroups" multiple size="6"></select><small class="muted dads-support-text">何も選ばなければ全員がログインできます。Ctrl（macOSは⌘）キーを押しながら選ぶと複数選択できます。</small></div>
+      <label class="check mb-3"><input class="form-check-input" id="appEnabled" type="checkbox" checked><span class="form-check-label ms-1">このアプリへのログインを有効にする</span></label>
+      <div class="field hidden" id="appMetaFields"><div class="muted small mb-2">更新日時: <span id="appUpdatedAt"></span></div><button class="btn btn-outline-warning dads-button dads-button--secondary btn-sm" id="regenerateAppSecret" type="button">クライアントシークレットを再発行（旧シークレットは即時失効）</button></div>
+      <div class="actions mt-4"><button class="btn btn-primary dads-button dads-button--primary" id="saveAppSubmit" type="submit">保存</button></div>
+    </form>
+  </section>
+</div></section>
 </main></div>
 <div class="toast-container position-fixed top-0 start-50 translate-middle-x p-3" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 <script src="{{.BasePath}}/js/urls.js"></script><script src="{{.BasePath}}/vendor/bootstrap/bootstrap.bundle.min.js"></script><script src="{{.BasePath}}/js/id-validation.js"></script><script src="{{.BasePath}}/js/admin-page.js"></script><script src="{{.BasePath}}/js/channel-management.js"></script><script src="{{.BasePath}}/js/admin.js"></script>

@@ -248,8 +248,7 @@ function renderGroupDetail() {
 }
 
 // renderGroupApps lists the OpenID Connect clients a role lets its members
-// sign in to. The client list comes from the configuration file, so it is
-// fetched once per page load.
+// sign in to. The list is cached until the apps pane changes it.
 async function renderGroupApps(groupID) {
     const host = $("groupApps");
     if (!S.oidcClients) {
@@ -1224,3 +1223,242 @@ $("deleteWebhook").onclick = async () => {
 
 
 window.MinihubAdminViews.openWebhooks = openWebhooks;
+
+// --- OpenID Connect client applications ---
+// Registered applications are stored in minihub and take effect when saved.
+// The client secret is shown once, right after creating or regenerating it.
+S.managedApps = [];
+S.selectedAppID = "";
+MinihubIDs.bindIDField($("appID"));
+
+function appNoticeVisible() {
+    return !$("appSecretNotice").classList.contains("hidden");
+}
+
+function showAppPane(pane) {
+    $("appEmpty").classList.toggle("hidden", pane !== "empty");
+    $("appForm").classList.toggle("hidden", pane !== "form");
+    $("appSecretNotice").classList.toggle("hidden", pane !== "notice");
+}
+
+const appLines = (id) => $(id).value.split("\n").map((line) => line.trim()).filter(Boolean);
+
+function renderAppList() {
+    const query = $("appSearch").value.trim().toLocaleLowerCase("ja-JP");
+    const items = S.managedApps.filter((app) =>
+        !query || `${app.name} ${app.id}`.toLocaleLowerCase("ja-JP").includes(query));
+    $("appCount").textContent = `${items.length}件`;
+    const host = $("appList");
+    host.replaceChildren();
+    for (const app of items) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "group-row";
+        row.classList.toggle("selected", app.id === S.selectedAppID);
+        row.innerHTML = '<span><b></b><small></small></span><span class="badge"></span>';
+        row.querySelector("b").textContent = app.name;
+        row.querySelector("small").textContent = app.id;
+        const badge = row.querySelector(".badge");
+        badge.className = app.enabled ? "badge badge-success" : "badge badge-secondary";
+        badge.textContent = app.enabled ? "有効" : "無効";
+        row.onclick = () => selectApp(app.id);
+        host.append(row);
+    }
+    if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "group-list-empty";
+        empty.textContent = query ? "該当するアプリはありません" : "連携アプリは登録されていません";
+        host.append(empty);
+    }
+}
+
+// populateAppGroups lists roles first, then organization groups. A group
+// that was deleted after it was allowed stays listed so it can be removed.
+function populateAppGroups(selected = []) {
+    const select = $("appGroups");
+    const chosen = new Set(selected);
+    const option = (id, name) => {
+        const o = document.createElement("option");
+        o.value = id;
+        o.textContent = name ? `${name} (${id})` : `${id}（削除済み）`;
+        o.selected = chosen.has(id);
+        return o;
+    };
+    const groups = Array.from(S.groups, ([id, name]) => ({ id, name, kind: S.groupKinds?.get(id) || "" }));
+    const sections = [["ロール", groups.filter((g) => g.kind === "role")], ["グループ", groups.filter((g) => g.kind !== "role")]];
+    select.replaceChildren();
+    for (const [label, list] of sections) {
+        if (!list.length) continue;
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = label;
+        optgroup.append(...list.map((g) => option(g.id, g.name)));
+        select.append(optgroup);
+    }
+    const missing = selected.filter((id) => !S.groups.has(id));
+    if (missing.length) {
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = "見つからないグループ";
+        optgroup.append(...missing.map((id) => option(id, "")));
+        select.append(optgroup);
+    }
+}
+
+function fillAppForm(app) {
+    $("appName").value = app?.name || "";
+    $("appDescription").value = app?.description || "";
+    $("appRedirects").value = (app?.redirectUris || []).join("\n");
+    $("appLogoutRedirects").value = (app?.postLogoutRedirectUris || []).join("\n");
+    $("appLaunchURL").value = app?.launchUrl || "";
+    $("appEnabled").checked = app ? app.enabled : true;
+    populateAppGroups(app?.allowedGroups || []);
+}
+
+function setupNewAppForm() {
+    S.selectedAppID = "";
+    renderAppList();
+    showAppPane("form");
+    $("appDetailTitle").textContent = "連携アプリの新規登録";
+    $("appDetailID").textContent = "クライアントシークレットは登録時に発行します";
+    $("appIDField").classList.remove("hidden");
+    $("appID").value = "";
+    $("appID").required = true;
+    $("deleteApp").classList.add("hidden");
+    $("appMetaFields").classList.add("hidden");
+    fillAppForm(null);
+    $("appID").focus();
+}
+
+function selectApp(id) {
+    const app = S.managedApps.find((a) => a.id === id);
+    if (!app) return;
+    S.selectedAppID = id;
+    window.MinihubAdmin?.selected("apps", id);
+    renderAppList();
+    showAppPane("form");
+    $("appDetailTitle").textContent = "連携アプリ設定";
+    $("appDetailID").textContent = `クライアントID: ${app.id}`;
+    $("appIDField").classList.add("hidden");
+    $("appID").required = false;
+    $("deleteApp").classList.remove("hidden");
+    $("appMetaFields").classList.remove("hidden");
+    $("appUpdatedAt").textContent = app.updatedAt ? new Date(app.updatedAt).toLocaleString("ja-JP") : "—";
+    fillAppForm(app);
+}
+
+function showAppSecret(app, secret) {
+    $("createdAppID").value = app.id;
+    $("createdAppSecret").value = secret;
+    $("createdAppDiscovery").value = `${location.origin}${Minihub.basePath || ""}/.well-known/openid-configuration`;
+    showAppPane("notice");
+}
+
+async function loadApps(selectID = "") {
+    try {
+        S.managedApps = await api("/api/admin/oidc-clients");
+    } catch (err) {
+        note(`連携アプリの一覧を取得できません: ${err.message}`, true);
+        S.managedApps = [];
+    }
+    // Role views list the apps a role allows; let them fetch again.
+    S.oidcClients = null;
+    S.selectedAppID = S.managedApps.some((a) => a.id === selectID) ? selectID : "";
+    renderAppList();
+    if (S.selectedAppID) selectApp(S.selectedAppID);
+    else if (S.managedApps.length) showAppPane("empty");
+    else setupNewAppForm();
+}
+
+async function openApps(id = "") {
+    const enabled = !!S.me?.capabilities?.oidcProvider;
+    $("appsDisabled").classList.toggle("hidden", enabled);
+    $("appsBrowser").classList.toggle("hidden", !enabled);
+    $("appsDetail").classList.toggle("hidden", !enabled);
+    if (!enabled) return;
+    $("appSearch").value = "";
+    await loadApps(id);
+}
+
+async function copyField(id, label) {
+    try {
+        await navigator.clipboard.writeText($(id).value);
+        note(`${label}をコピーしました`);
+    } catch {
+        note("クリップボードへのコピーに失敗しました", true);
+    }
+}
+
+$("appSearch").oninput = renderAppList;
+$("newApp").onclick = setupNewAppForm;
+$("copyAppID").onclick = () => copyField("createdAppID", "クライアントID");
+$("copyAppSecret").onclick = () => copyField("createdAppSecret", "クライアントシークレット");
+$("copyAppDiscovery").onclick = () => copyField("createdAppDiscovery", "ディスカバリーURL");
+$("dismissAppNotice").onclick = () => {
+    $("createdAppSecret").value = "";
+    if (S.selectedAppID) selectApp(S.selectedAppID);
+    else showAppPane(S.managedApps.length ? "empty" : "form");
+};
+
+$("appForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const submit = $("saveAppSubmit");
+    if (submit.disabled) return;
+    const isNew = !S.selectedAppID;
+    const body = {
+        name: $("appName").value.trim(),
+        description: $("appDescription").value.trim(),
+        redirectUris: appLines("appRedirects"),
+        postLogoutRedirectUris: appLines("appLogoutRedirects"),
+        launchUrl: $("appLaunchURL").value.trim(),
+        allowedGroups: Array.from($("appGroups").selectedOptions, (o) => o.value),
+        enabled: $("appEnabled").checked,
+    };
+    if (isNew) body.id = $("appID").value.trim();
+    submit.disabled = true;
+    try {
+        if (isNew) {
+            const res = await api("/api/admin/oidc-clients", { method: "POST", body: JSON.stringify(body) });
+            note("連携アプリを登録しました");
+            await loadApps(res.client.id);
+            showAppSecret(res.client, res.secret);
+        } else {
+            const updated = await api(`/api/admin/oidc-clients/${encodeURIComponent(S.selectedAppID)}`, { method: "PUT", body: JSON.stringify(body) });
+            note("連携アプリの設定を保存しました");
+            await loadApps(updated.id);
+        }
+    } catch (err) {
+        note(`保存に失敗しました: ${err.message}`, true);
+    } finally {
+        submit.disabled = false;
+    }
+};
+
+$("regenerateAppSecret").onclick = async () => {
+    const app = S.managedApps.find((a) => a.id === S.selectedAppID);
+    if (!app) return;
+    if (!window.confirm(`「${app.name}」のクライアントシークレットを再発行しますか？\n\n※ 旧シークレットは即時失効します。連携アプリ側の設定を新しいシークレットに更新するまで、ログインできなくなります。`)) return;
+    try {
+        const res = await api(`/api/admin/oidc-clients/${encodeURIComponent(app.id)}/regenerate-secret`, { method: "POST" });
+        note("クライアントシークレットを再発行しました");
+        await loadApps(res.client.id);
+        showAppSecret(res.client, res.secret);
+    } catch (err) {
+        note(`再発行に失敗しました: ${err.message}`, true);
+    }
+};
+
+$("deleteApp").onclick = async () => {
+    const app = S.managedApps.find((a) => a.id === S.selectedAppID);
+    if (!app) return;
+    if (!window.confirm(`「${app.name}」を削除しますか？\n\nこのアプリにはすぐにログインできなくなります。この操作は元に戻せません。一時的に止める場合は「ログインを有効にする」を外して保存してください。`)) return;
+    try {
+        await api(`/api/admin/oidc-clients/${encodeURIComponent(app.id)}`, { method: "DELETE" });
+        S.selectedAppID = "";
+        window.MinihubAdmin?.selected("apps", "");
+        note("連携アプリを削除しました");
+        await loadApps();
+    } catch (err) {
+        note(`削除に失敗しました: ${err.message}`, true);
+    }
+};
+
+window.MinihubAdminViews.openApps = openApps;

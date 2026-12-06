@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -113,8 +114,7 @@ func (k publicKey) Key() any                           { return k.key }
 // restart only makes a person sign in to the client application again.
 type opStorage struct {
 	store     storage.Storage
-	clients   map[string]*client
-	order     []*client
+	basePath  string
 	idTTL     time.Duration
 	logger    *slog.Logger
 	now       func() time.Time
@@ -131,18 +131,13 @@ type opStorage struct {
 func newStorage(ctx context.Context, store storage.Storage, cfg *config.OIDCProvider, basePath string, logger *slog.Logger) (*opStorage, error) {
 	s := &opStorage{
 		store:    store,
-		clients:  map[string]*client{},
+		basePath: basePath,
 		idTTL:    cfg.ParsedIDTokenTTL(),
 		logger:   logger,
 		now:      time.Now,
 		requests: map[string]*authRequest{},
 		codes:    map[string]string{},
 		tokens:   map[string]accessToken{},
-	}
-	for _, c := range cfg.Clients {
-		registered := newClient(c, basePath, s.idTTL)
-		s.clients[c.ID] = registered
-		s.order = append(s.order, registered)
 	}
 	dummy, err := bcrypt.GenerateFromPassword([]byte("minihub-unknown-client"), bcrypt.DefaultCost)
 	if err != nil {
@@ -388,23 +383,62 @@ func (s *opStorage) KeySet(context.Context) ([]op.Key, error) {
 	return keys, nil
 }
 
-func (s *opStorage) GetClientByClientID(_ context.Context, clientID string) (op.Client, error) {
-	c, ok := s.clients[clientID]
-	if !ok {
+// client loads an enabled client application. Clients are registered from
+// the admin page, so they are read from storage on every use: a change takes
+// effect at once and there is no cache to keep in step.
+func (s *opStorage) client(ctx context.Context, clientID string) (*client, error) {
+	if !config.ValidOIDCClientID(clientID) {
 		return nil, errUnknownClient
+	}
+	c, err := s.store.GetOIDCClient(ctx, clientID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errUnknownClient
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !c.Enabled {
+		return nil, errUnknownClient
+	}
+	return newClient(*c, s.basePath, s.idTTL), nil
+}
+
+// clients returns the enabled client applications ordered by name.
+func (s *opStorage) clients(ctx context.Context) ([]*client, error) {
+	list, err := s.store.ListOIDCClients(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*client
+	for _, c := range list {
+		if c.Enabled {
+			out = append(out, newClient(c, s.basePath, s.idTTL))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].cfg.Name < out[j].cfg.Name })
+	return out, nil
+}
+
+func (s *opStorage) GetClientByClientID(ctx context.Context, clientID string) (op.Client, error) {
+	c, err := s.client(ctx, clientID)
+	if err != nil {
+		return nil, err
 	}
 	return c, nil
 }
 
 // AuthorizeClientIDSecret compares with bcrypt (constant time for a given
-// hash) and spends the same work for unknown clients.
-func (s *opStorage) AuthorizeClientIDSecret(_ context.Context, clientID, secret string) error {
-	c, ok := s.clients[clientID]
+// hash) and spends the same work for unknown or disabled clients.
+func (s *opStorage) AuthorizeClientIDSecret(ctx context.Context, clientID, secret string) error {
+	c, err := s.client(ctx, clientID)
+	if err != nil && !errors.Is(err, errUnknownClient) {
+		return err
+	}
 	hash := s.dummyHash
-	if ok {
+	if c != nil {
 		hash = []byte(c.cfg.SecretHash)
 	}
-	if err := bcrypt.CompareHashAndPassword(hash, []byte(secret)); err != nil || !ok {
+	if err := bcrypt.CompareHashAndPassword(hash, []byte(secret)); err != nil || c == nil {
 		return errUnknownClient
 	}
 	return nil
@@ -478,6 +512,9 @@ func (s *opStorage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInf
 	if !ok {
 		return oidc.ErrAccessDenied().WithDescription("access token is invalid or expired")
 	}
+	if _, err := s.client(ctx, t.ClientID); err != nil {
+		return oidc.ErrAccessDenied().WithDescription("access token is invalid or expired")
+	}
 	user, err := s.activeUser(ctx, t.Subject)
 	if err != nil {
 		return err
@@ -490,6 +527,9 @@ func (s *opStorage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.In
 	t, ok := s.token(tokenID, subject)
 	if !ok || t.ClientID != clientID {
 		return nil // inactive
+	}
+	if _, err := s.client(ctx, t.ClientID); err != nil {
+		return nil // the client was deleted or disabled
 	}
 	user, err := s.activeUser(ctx, t.Subject)
 	if err != nil {

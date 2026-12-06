@@ -104,7 +104,12 @@ rm -f "$cookie_jar"
 | `PUT` | `/api/admin/webhooks/{id}` | Webhook更新（管理者のみ） |
 | `POST` | `/api/admin/webhooks/{id}/regenerate` | Webhookトークン再生成（管理者のみ） |
 | `DELETE` | `/api/admin/webhooks/{id}` | Webhook削除（管理者のみ） |
-| `GET` | `/api/admin/oidc-clients` | 連携アプリ（OpenID Connectクライアント）の設定一覧（管理者のみ。シークレットのハッシュは含まない。`local` モードでは空配列） |
+| `GET` | `/api/admin/oidc-clients` | 連携アプリ（OpenID Connectクライアント）一覧（管理者のみ。`local` モードでは空配列） |
+| `POST` | `/api/admin/oidc-clients` | 連携アプリ登録。クライアントシークレットを発行（管理者のみ。`provider` モードのみ） |
+| `GET` | `/api/admin/oidc-clients/{id}` | 連携アプリ詳細（管理者のみ。`provider` モードのみ） |
+| `PUT` | `/api/admin/oidc-clients/{id}` | 連携アプリ更新（管理者のみ。`provider` モードのみ） |
+| `POST` | `/api/admin/oidc-clients/{id}/regenerate-secret` | クライアントシークレット再発行（管理者のみ。`provider` モードのみ） |
+| `DELETE` | `/api/admin/oidc-clients/{id}` | 連携アプリ削除（管理者のみ。`provider` モードのみ） |
 | `POST` | `/api/webhooks/{id}/{token}` | Webhookメッセージ投稿（URL認証） |
 | `POST` | `/api/webhooks/{id}` | Webhookメッセージ投稿（ヘッダー認証） |
 | `GET` | `/api/realtime` | WebSocketリアルタイム通知 |
@@ -123,17 +128,45 @@ rm -f "$cookie_jar"
 {"id":"crm","name":"CRM利用者","kind":"role","groups":["sales"],"assignedGroups":[{"id":"sales","name":"営業"}],"members":[{"id":"u0012","name":"山田太郎","role":"user","enabled":true,"via":["sales"]}],"channels":[]}
 ```
 
-`GET /api/users/{id}/access`（管理者のみ）は、ユーザーの所属グループ、持っている役割とその経路、ログインできる連携アプリを返します。`effectiveGroups` はOpenID Providerの判定に使う実効グループです。連携アプリの `everyone` は `allowedGroups` のないクライアント、`via` は許可の根拠になった実効グループです。`local` モードでは `apps` は空配列です。
+`GET /api/users/{id}/access`（管理者のみ）は、ユーザーの所属グループ、持っている役割とその経路、ログインできる連携アプリを返します。`effectiveGroups` はOpenID Providerの判定に使う実効グループです。連携アプリは有効なものだけを返し、`everyone` は `allowedGroups` のないクライアント、`via` は許可の根拠になった実効グループです。`local` モードでは `apps` は空配列です。
 
 ```json
 {"userId":"u0012","groups":[{"id":"sales","name":"営業"}],"roles":[{"id":"crm","name":"CRM利用者","via":["sales"]}],"effectiveGroups":["sales","crm"],"apps":[{"id":"crm","name":"CRM","via":["crm"]},{"id":"portal","name":"ポータル","everyone":true}]}
 ```
 
-`GET /api/me` は、OpenID Provider が有効なとき、ログインユーザーが使える連携アプリを `apps` に返します。対象は `launchUrl` を持ち、グループ経由の役割を含めて `allowedGroups` を満たすクライアントです。0件のときは `apps` を省略します。
+`GET /api/me` は、OpenID Provider が有効なとき、ログインユーザーが使える連携アプリを `apps` に返します。対象は有効で `launchUrl` を持ち、グループ経由の役割を含めて `allowedGroups` を満たすクライアントで、表示名の順に並びます。0件のときは `apps` を省略します。
 
 ```json
 {"id":"u0012","name":"山田太郎","groups":["shuno"],"role":"user","apps":[{"id":"hrns","name":"duckhrns","description":"SOP に沿った業務データ処理","url":"/hrns/"}]}
 ```
+
+## 連携アプリ（OpenID Connectクライアント）
+
+`auth.mode` が `provider` のとき、管理者は `/api/admin/oidc-clients` で連携アプリを登録・変更・削除できます。変更は保存した時点で反映され、再起動は不要です。`local` モードでは一覧が空配列、そのほかは `404` です。`GET /api/me` の `capabilities.oidcProvider` は `provider` モードのとき `true` です。
+
+登録（`POST`）と更新（`PUT`）の本文は次のとおりです。`id` は登録時だけ指定し、変更できません。`name` を空にするとクライアントIDを使います。`enabled` は登録時の既定が `true`、更新時に省略すると現在の値を保ちます。
+
+```json
+{"id":"hrns","name":"人事システム","description":"SOP に沿った業務データ処理","redirectUris":["https://portal.intra.example.co.jp/hrns/auth/callback"],"postLogoutRedirectUris":["https://portal.intra.example.co.jp/hrns/"],"launchUrl":"/hrns/","allowedGroups":["hrns-admin"],"enabled":true}
+```
+
+| 項目 | 制約 |
+| --- | --- |
+| `id` | 必須。`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`。重複は `409` |
+| `name` | 100文字以内 |
+| `description` | 500文字以内 |
+| `redirectUris` | 必須、1〜20個。httpsの絶対URL（ループバックのみhttp可）、フラグメント・認証情報なし、2048バイト以内。前後の空白と重複は除く |
+| `postLogoutRedirectUris` | 0〜20個。`redirectUris` と同じ形式 |
+| `launchUrl` | 空、`/` で始まるパス（`//` と `\` を含むものを除く）、またはhttpsのURL |
+| `allowedGroups` | 存在するグループ（所属・役割のどちらも可）のID。最大100個。空なら全員 |
+
+登録と再発行（`POST .../regenerate-secret`）の応答は、平文のシークレットを一度だけ含みます（`Cache-Control: no-store`）。minihubはbcryptハッシュだけを保存するため、あとから取得する方法はありません。再発行すると旧シークレットは直ちに無効になります。
+
+```json
+{"client":{"version":1,"id":"hrns","name":"人事システム","redirectUris":["https://portal.intra.example.co.jp/hrns/auth/callback"],"launchUrl":"/hrns/","allowedGroups":["hrns-admin"],"enabled":true,"createdBy":"admin","createdAt":"2026-12-06T09:00:00Z","updatedAt":"2026-12-06T09:00:00Z"},"secret":"<43文字のBase64URL>"}
+```
+
+一覧・詳細・更新の応答は上の `client` と同じ形で、シークレットのハッシュは含みません。`enabled` が `false` の連携アプリは、ログイン・トークン・`userinfo`・`introspect` の要求を拒否し、`apps` にも出ません。
 
 ## 認可とチャンネル管理
 

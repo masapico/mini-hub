@@ -33,7 +33,7 @@ func TestUpgradeV7Webhook(t *testing.T) {
 	defer s.Close()
 
 	var ver int
-	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != 9 {
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != 10 {
 		t.Fatalf("expected version 9, got %d (%v)", ver, err)
 	}
 

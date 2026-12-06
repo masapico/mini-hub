@@ -30,20 +30,11 @@ container system dns ls
 
 `203.0.113.113` はコンテナ内で使う転送用のアドレスです（文書用に予約されたアドレスなので実在のホストと衝突しません）。
 
-## 1. クライアントシークレットを作る
-
-```sh
-go run ./cmd/minihub oidc-client-secret
-```
-
-2行目のシークレットは業務アプリに設定し、4行目のハッシュは次の手順で `secretHash` に設定します。シークレットはコミットやログ出力をしないでください。
-
-## 2. minihubを起動する
+## 1. minihubを起動する
 
 ```sh
 cp dev/local-proxy/minihub.oidc-local.sample.json dev/local-proxy/minihub.oidc-local.json
 chmod 600 dev/local-proxy/minihub.oidc-local.json
-# secretHash を手順1のハッシュに書き換える
 go build -o minihub ./cmd/minihub
 ./minihub -config dev/local-proxy/minihub.oidc-local.json
 ```
@@ -52,7 +43,7 @@ go build -o minihub ./cmd/minihub
 - 主な設定値：`server.basePath` は `/hub`、`auth.provider.issuer` は `http://127.0.0.1:8088/hub`（issuerのパスは `basePath` と一致させる）、`secureCookie` は `false`（httpのため）です。
 - データは `.tmp/oidc-local-data` に作られます。初期管理者は `admin`／`Password1234` です。
 
-## 3. nginxを起動する
+## 2. nginxを起動する
 
 ```sh
 container run -d --rm --name minihub-nginx \
@@ -69,6 +60,20 @@ container exec minihub-nginx nginx -t
 container exec minihub-nginx nginx -s reload
 ```
 
+## 3. 連携アプリを登録する
+
+ブラウザで `http://127.0.0.1:8088/hub/admin#apps` を開き、`admin` でログインして「新規登録」から次の値で登録します。
+
+| 項目 | 値 |
+| --- | --- |
+| クライアントID | `localapp` |
+| 表示名 | `ローカル業務アプリ` |
+| リダイレクトURI | `http://127.0.0.1:8088/app/auth/callback` |
+| ログアウト後のリダイレクトURI | `http://127.0.0.1:8088/app/` |
+| 「アプリ」メニューのURL | `/app/` |
+
+保存すると表示されるクライアントシークレットを控えます。再表示できないため、なくした場合は「クライアントシークレットを再発行」を使います。シークレットはコミットやログ出力をしないでください。登録はデータディレクトリのDBに保存され、minihubを再起動しても残ります。
+
 ## 4. 業務アプリを起動する
 
 業務アプリは `127.0.0.1:3000` で待ち受け、`/app/` 配下で動くようにします（nginxはパスを変えずに転送します）。
@@ -77,7 +82,7 @@ container exec minihub-nginx nginx -s reload
 | --- | --- |
 | issuer | `http://127.0.0.1:8088/hub` |
 | client_id | `localapp` |
-| client_secret | 手順1のシークレット |
+| client_secret | 手順3のシークレット |
 | redirect_uri | `http://127.0.0.1:8088/app/auth/callback` |
 | post_logout_redirect_uri | `http://127.0.0.1:8088/app/` |
 
@@ -109,7 +114,8 @@ minihubは `Ctrl+C` で停止します。転送用のDNS設定が不要になっ
 | `502 Bad Gateway` | minihub・業務アプリが起動しているか。DNS設定があるか（`container system dns ls`）。コンテナ内から `container exec minihub-nginx wget -qO- http://host.container.internal:8080/hub/login` で届くか |
 | nginxが `host not found in upstream` で起動しない | `host.container.internal` のDNS設定。作成後に `container system stop` と `container system start` が必要な場合がある |
 | 毎回ログイン画面になる、`login_required` が返る | `localhost` と `127.0.0.1` が混在していないか |
-| `redirect_uri` のエラー | 登録値と1文字単位で一致しているか（ポート、末尾の `/` を含む） |
+| `redirect_uri` のエラー | 管理画面の登録値と1文字単位で一致しているか（ポート、末尾の `/` を含む） |
+| `invalid_client` | クライアントシークレットが最新か（再発行すると旧シークレットは即時に無効）。管理画面で「ログインを有効にする」がオンか |
 | リアルタイム更新が届かない | nginxが `Host`、`Upgrade`、`Connection` を転送しているか |
 | IDトークンの検証に失敗する | 時刻のずれは許容しないため、ホストの時刻同期 |
 | 業務アプリのログイン状態が消える | Cookieはポートが違っても同じホストなら共有されるため、業務アプリのCookie名がminihubと衝突していないか |

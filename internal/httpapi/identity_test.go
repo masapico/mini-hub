@@ -27,11 +27,11 @@ func TestMeListsAppsForTheUsersGroups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apps := func(groups []string) []httpapi.AppLink {
+	apps := func(_ context.Context, groups []string) ([]httpapi.AppLink, error) {
 		if slices.Contains(groups, "org-shuno") {
-			return []httpapi.AppLink{{ID: "hrns", Name: "duckhrns", URL: "/hrns/"}}
+			return []httpapi.AppLink{{ID: "hrns", Name: "duckhrns", URL: "/hrns/"}}, nil
 		}
-		return nil
+		return nil, nil
 	}
 	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil, httpapi.WithApps(apps))
 	var me struct {
@@ -73,7 +73,7 @@ func TestAdminChangesAreAuditedWithoutBodies(t *testing.T) {
 	}
 }
 
-func TestOIDCClientsAreListedOnlyToAdministrators(t *testing.T) {
+func TestOIDCClientAdminHTTP(t *testing.T) {
 	store, err := storetest.New(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -84,22 +84,79 @@ func TestOIDCClientsAreListedOnlyToAdministrators(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	newClient := map[string]any{"id": "hrns", "name": "duckhrns", "redirectUris": []string{"https://hub.example/hrns/cb"}, "launchUrl": "/hrns/"}
+
+	// Local mode: listing answers an empty list, changes are not available.
 	local := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil)
 	if body := request(t, local, http.MethodGet, "/api/admin/oidc-clients", "admin", nil).Body.String(); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("local mode clients=%s", body)
 	}
-	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, nil, httpapi.WithOIDCClients(func() []httpapi.OIDCClientView {
-		return []httpapi.OIDCClientView{{ID: "hrns", Name: "duckhrns", RedirectURIs: []string{"https://hub.example/hrns/cb"}}}
-	}))
+	if code := request(t, local, http.MethodPost, "/api/admin/oidc-clients", "admin", newClient).Code; code != http.StatusNotFound {
+		t.Fatalf("local mode POST status=%d", code)
+	}
+
+	var logs bytes.Buffer
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, slog.New(slog.NewJSONHandler(&logs, nil)), httpapi.WithOIDCClientAdmin())
+	if body := request(t, handler, http.MethodGet, "/api/me", "admin", nil).Body.String(); !strings.Contains(body, `"oidcProvider":true`) {
+		t.Fatalf("me=%s", body)
+	}
+	if body := request(t, local, http.MethodGet, "/api/me", "admin", nil).Body.String(); strings.Contains(body, "oidcProvider") {
+		t.Fatalf("local me=%s", body)
+	}
+	if code := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "bob", newClient).Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin POST status=%d", code)
+	}
+	res := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "admin", newClient)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", res.Code, res.Body.String())
+	}
+	var created service.OIDCClientSecretResult
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil || created.Secret == "" || created.Client.ID != "hrns" {
+		t.Fatalf("created=%s err=%v", res.Body.String(), err)
+	}
+	if strings.Contains(res.Body.String(), "secretHash") || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("create response=%s headers=%v", res.Body.String(), res.Header())
+	}
+	if code := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "admin", newClient).Code; code != http.StatusConflict {
+		t.Fatalf("duplicate status=%d", code)
+	}
+	if code := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "admin", map[string]any{"id": "x", "redirectUris": []string{"http://evil.example/cb"}}).Code; code != http.StatusBadRequest {
+		t.Fatalf("invalid status=%d", code)
+	}
+
 	if code := request(t, handler, http.MethodGet, "/api/admin/oidc-clients", "bob", nil).Code; code != http.StatusForbidden {
-		t.Fatalf("non-admin status=%d", code)
+		t.Fatalf("non-admin list status=%d", code)
 	}
 	body := request(t, handler, http.MethodGet, "/api/admin/oidc-clients", "admin", nil).Body.String()
 	if !strings.Contains(body, `"id":"hrns"`) || strings.Contains(strings.ToLower(body), "secret") {
 		t.Fatalf("admin clients=%s", body)
 	}
-	if code := request(t, handler, http.MethodPost, "/api/admin/oidc-clients", "admin", map[string]any{}).Code; code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST status=%d", code)
+
+	update := map[string]any{"name": "人事", "redirectUris": []string{"https://hub.example/hrns/cb"}, "enabled": false}
+	res = request(t, handler, http.MethodPut, "/api/admin/oidc-clients/hrns", "admin", update)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"enabled":false`) || strings.Contains(res.Body.String(), "secretHash") {
+		t.Fatalf("update status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	res = request(t, handler, http.MethodPost, "/api/admin/oidc-clients/hrns/regenerate-secret", "admin", nil)
+	var regenerated service.OIDCClientSecretResult
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &regenerated) != nil || regenerated.Secret == "" || regenerated.Secret == created.Secret {
+		t.Fatalf("regenerate status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	if code := request(t, handler, http.MethodDelete, "/api/admin/oidc-clients/hrns", "bob", nil).Code; code != http.StatusForbidden {
+		t.Fatalf("non-admin delete status=%d", code)
+	}
+	if code := request(t, handler, http.MethodDelete, "/api/admin/oidc-clients/hrns", "admin", nil).Code; code != http.StatusNoContent {
+		t.Fatalf("delete status=%d", code)
+	}
+	if code := request(t, handler, http.MethodGet, "/api/admin/oidc-clients/hrns", "admin", nil).Code; code != http.StatusNotFound {
+		t.Fatalf("get deleted status=%d", code)
+	}
+
+	out := logs.String()
+	if strings.Count(out, `"msg":"audit: admin request"`) < 4 || strings.Contains(out, created.Secret) || strings.Contains(out, regenerated.Secret) {
+		t.Fatalf("audit log=%s", out)
 	}
 }
 
@@ -125,21 +182,26 @@ func TestRoleGroupAssignmentAndUserAccessHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apps := func(groups []string) []httpapi.AppLink {
+	apps := func(_ context.Context, groups []string) ([]httpapi.AppLink, error) {
 		if slices.Contains(groups, "crm") {
-			return []httpapi.AppLink{{ID: "crm", Name: "CRM", URL: "/crm/"}}
+			return []httpapi.AppLink{{ID: "crm", Name: "CRM", URL: "/crm/"}}, nil
 		}
-		return nil
+		return nil, nil
 	}
-	clients := func() []httpapi.OIDCClientView {
-		return []httpapi.OIDCClientView{
-			{ID: "crm", Name: "CRM", AllowedGroups: []string{"crm"}},
-			{ID: "portal", Name: "Portal"},
-			{ID: "hr", Name: "HR", AllowedGroups: []string{"hr"}},
+	for _, c := range []domain.OIDCClient{
+		{ID: "crm", Name: "CRM", AllowedGroups: []string{"crm"}, Enabled: true},
+		{ID: "portal", Name: "Portal", Enabled: true},
+		{ID: "hr", Name: "HR", AllowedGroups: []string{"hr"}, Enabled: true},
+		{ID: "old", Name: "Old", Enabled: false},
+	} {
+		c := c
+		c.SecretHash = "hash"
+		if err := store.SaveOIDCClient(ctx, &c); err != nil {
+			t.Fatal(err)
 		}
 	}
 	var logs bytes.Buffer
-	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, slog.New(slog.NewJSONHandler(&logs, nil)), httpapi.WithApps(apps), httpapi.WithOIDCClients(clients))
+	handler := httpapi.New(service.New(store), httpapi.HeaderAuthenticator{}, slog.New(slog.NewJSONHandler(&logs, nil)), httpapi.WithApps(apps), httpapi.WithOIDCClientAdmin())
 	if res := request(t, handler, http.MethodPatch, "/api/groups/crm/groups", "alice", map[string]any{"add": []string{"sales"}}); res.Code != http.StatusForbidden {
 		t.Fatalf("non-admin assignment status=%d", res.Code)
 	}

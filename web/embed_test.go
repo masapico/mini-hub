@@ -902,6 +902,9 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`id="userAccess"`,
 		`id="newemail" type="email"`,
 		`id="editemail" type="email"`,
+		`id="appForm"`,
+		`id="appSecretNotice"`,
+		`id="appsDisabled"`,
 	} {
 		if !strings.Contains(page, expected) {
 			t.Fatalf("group manager page does not contain %q", expected)
@@ -920,6 +923,8 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		"/api/groups/${encodeURIComponent(S.selectedGroupID)}/groups",
 		"/api/users/${encodeURIComponent(userID)}/access",
 		`renderUserAccess(u.id)`,
+		"/api/admin/oidc-clients/${encodeURIComponent(app.id)}/regenerate-secret",
+		`window.MinihubAdminViews.openApps = openApps;`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("group manager script does not contain %q", expected)

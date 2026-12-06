@@ -106,4 +106,8 @@ type Storage interface {
 	TouchWebhookUsed(context.Context, string, time.Time) error
 	ListOIDCKeys(context.Context) ([]domain.OIDCKey, error)
 	SaveOIDCKey(context.Context, *domain.OIDCKey) error
+	GetOIDCClient(context.Context, string) (*domain.OIDCClient, error)
+	ListOIDCClients(context.Context) ([]domain.OIDCClient, error)
+	SaveOIDCClient(context.Context, *domain.OIDCClient) error
+	DeleteOIDCClient(context.Context, string) error
 }

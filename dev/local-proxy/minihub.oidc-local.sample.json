@@ -23,18 +23,7 @@
     "mode": "provider",
     "provider": {
       "issuer": "http://127.0.0.1:8088/hub",
-      "idTokenTTL": "5m",
-      "clients": [
-        {
-          "id": "localapp",
-          "name": "ローカル業務アプリ",
-          "secretHash": "REPLACE_WITH_HASH_FROM_oidc-client-secret",
-          "redirectUris": ["http://127.0.0.1:8088/app/auth/callback"],
-          "postLogoutRedirectUris": ["http://127.0.0.1:8088/app/"],
-          "launchUrl": "/app/",
-          "description": "リバースプロキシ経由のログイン連携の検証用"
-        }
-      ]
+      "idTokenTTL": "5m"
     }
   },
   "initialAdmin": {

@@ -83,7 +83,7 @@ func Open(path string) (_ *Store, err error) {
 	if err = w.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version < 0 || version > 9 {
+	if version < 0 || version > 10 {
 		return nil, fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
 	var mode string
@@ -248,6 +248,20 @@ PRAGMA user_version=9;`); err != nil {
 			return nil, err
 		}
 	}
+	if version >= 1 && version <= 9 {
+		tx, e := w.Begin()
+		if e != nil {
+			return nil, e
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS oidc_clients(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
+PRAGMA user_version=10;`); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
 	q.Add("_pragma", "query_only(1)")
 	u.RawQuery = q.Encode()
 	s.read, err = sql.Open("sqlite", u.String())
@@ -325,7 +339,8 @@ CREATE TABLE ai_daily_usage(user_id TEXT NOT NULL, date TEXT NOT NULL, count INT
 CREATE TABLE webhooks(id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE INDEX webhooks_channel ON webhooks(channel_id);
 CREATE TABLE oidc_keys(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
-PRAGMA user_version=9;
+CREATE TABLE oidc_clients(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
+PRAGMA user_version=10;
 `
 
 func get[T any](ctx context.Context, s *Store, table, id string) (*T, error) {

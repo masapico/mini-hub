@@ -12,7 +12,6 @@ go test -race ./...                 # 並行処理に関わる変更で実行（
 node --test tests/urls.test.mjs     # URL生成・ログイン戻り先（追加ライブラリ不要）
 node --test tests/ai-canvas.test.mjs # AIキャンバスの送信会話（追加ライブラリ不要）
 node --test tests/id-validation.test.mjs # 管理画面のID入力チェック（追加ライブラリ不要）
-go run ./cmd/minihub oidc-client-secret  # OpenID Connectクライアントのシークレットとハッシュを生成
 ```
 
 ブラウザ検証（`tests/*.cjs`／`*.mjs`、Playwright＋Chromium系ブラウザ）、AI連携テスト、README画像の再撮影の手順は [tests/README.md](tests/README.md) を参照。UIを変更したら該当するブラウザ検証を実行する。
@@ -35,11 +34,11 @@ go run ./cmd/minihub oidc-client-secret  # OpenID Connectクライアントの�
 | `internal/httpapi/` | HTTP API、Webhookエンドポイント、リクエスト検証 |
 | `internal/realtime/` | WebSocket接続とイベント配信 |
 | `internal/auth/`、`internal/bootstrap/`、`internal/config/` | 認証、初期管理者、設定 |
-| `internal/oidcop/` | OpenID Provider（`zitadel/oidc` の `op.Storage` 実装、ログイン画面との接続、アプリメニュー） |
+| `internal/oidcop/` | OpenID Provider（`zitadel/oidc` の `op.Storage` 実装、ログイン画面との接続、アプリメニュー）。連携アプリはストレージから都度読む |
 | `web/` | 埋め込みWeb UI（HTML/CSS/JS＋同梱Bootstrap、ビルド工程なし）。チャット `index.html`、管理画面 `admin.html`（`/admin`）、共有のチャンネル管理 `js/channel-management.js` |
 | `tests/` | ブラウザ検証スクリプトと検証手順 |
 
-主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート・予定調整、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除、OpenID Provider（`auth.mode: "provider"`、同じサイトの業務アプリへのSSOと「アプリ」メニュー）、別ページの管理画面 `/admin`。
+主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート・予定調整、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除、OpenID Provider（`auth.mode: "provider"`、同じサイトの業務アプリへのSSOと「アプリ」メニュー。連携アプリは管理画面で登録しDBに保存）、別ページの管理画面 `/admin`。
 
 ## 守るべき制約
 

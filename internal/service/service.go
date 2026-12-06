@@ -205,6 +205,7 @@ type Service struct {
 	mu                  sync.Mutex
 	userMu              sync.Mutex
 	groupMu             sync.RWMutex
+	oidcClientMu        sync.Mutex
 	presenceMu          sync.Mutex
 	presenceMembers     map[string][]string
 	locks               map[string]*sync.Mutex

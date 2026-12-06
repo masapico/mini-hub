@@ -121,13 +121,19 @@ function webhookNoticeVisible() {
     return !!$("webhookCreatedNotice") && !$("webhookCreatedNotice").classList.contains("hidden");
 }
 
-// canLeave asks before discarding unsaved channel membership edits or a
-// webhook URL that cannot be shown again.
+function appSecretNoticeVisible() {
+    return !!$("appSecretNotice") && !$("appSecretNotice").classList.contains("hidden");
+}
+
+// canLeave asks before discarding unsaved channel membership edits, a
+// webhook URL or a client secret that cannot be shown again.
 function canLeave(nextPane, nextID) {
     if (currentPane === "channels" && (nextPane !== "channels" || nextID !== (S.managedChannelDetail?.id || "")))
         if (!confirmMembershipDiscard()) return false;
     if (currentPane === "webhooks" && webhookNoticeVisible())
         return window.confirm("表示中のWebhook URLは再表示できません。控えましたか？移動すると閉じます。");
+    if (currentPane === "apps" && appSecretNoticeVisible() && (nextPane !== "apps" || nextID !== S.selectedAppID))
+        return window.confirm("表示中のクライアントシークレットは再表示できません。控えましたか？移動すると閉じます。");
     return true;
 }
 
@@ -178,7 +184,7 @@ async function route() {
         else if (pane === "channels") { await loadChannels(); await openChannelManagement(id); }
         else if (pane === "ai") await views.openAI(id);
         else if (pane === "webhooks") { await loadChannels(); await views.openWebhooks(id); }
-        else await renderApps();
+        else await views.openApps(id);
         document.title = `${document.querySelector(`[data-pane-link="${pane}"]`).textContent} · 管理画面 · ${document.body.dataset.workspaceTitle}`;
     } catch (error) {
         note(error.message, true);
@@ -188,37 +194,8 @@ async function route() {
     }
 }
 
-async function renderApps() {
-    const host = $("appsTable"), empty = $("appsEmpty");
-    host.replaceChildren();
-    let clients = [];
-    try {
-        clients = await api("/api/admin/oidc-clients");
-    } catch (error) {
-        note(error.message, true);
-    }
-    empty.classList.toggle("hidden", clients.length > 0);
-    $("appsTableWrap").classList.toggle("hidden", !clients.length);
-    for (const client of clients) {
-        const row = document.createElement("tr");
-        const cells = [
-            `${client.name}\n${client.id}`,
-            client.launchUrl || "（メニューに出さない）",
-            (client.allowedGroups || []).map((id) => `${S.groups.get(id) || id} (${id})`).join("\n") || "全員",
-            (client.redirectUris || []).join("\n"),
-            (client.postLogoutRedirectUris || []).join("\n") || "—",
-        ];
-        for (const text of cells) {
-            const cell = document.createElement("td");
-            cell.textContent = text;
-            row.append(cell);
-        }
-        host.append(row);
-    }
-}
-
 window.addEventListener("beforeunload", (event) => {
-    if ((typeof membershipDirty === "function" && membershipDirty()) || webhookNoticeVisible()) event.preventDefault();
+    if ((typeof membershipDirty === "function" && membershipDirty()) || webhookNoticeVisible() || appSecretNoticeVisible()) event.preventDefault();
 });
 
 (async () => {
@@ -231,6 +208,8 @@ window.addEventListener("beforeunload", (event) => {
         S.me = me;
         S.csrf = me.csrfToken;
         $("adminMe").textContent = me.name;
+        // Client applications exist only when minihub is an OpenID Provider.
+        document.querySelector('[data-pane-link="apps"]').hidden = !me.capabilities?.oidcProvider;
         await loadGroups();
         window.addEventListener("hashchange", route);
         await route();

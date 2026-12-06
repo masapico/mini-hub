@@ -37,7 +37,7 @@ func inspect(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	var version int
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil && version < 1 || version > 9 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil && version < 1 || version > 10 {
 		err = errors.New("existing database has an unsupported or missing chat schema")
 	}
 	if err != nil {

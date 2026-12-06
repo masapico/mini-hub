@@ -32,7 +32,7 @@ func TestUpgradeV8AddsOIDCKeys(t *testing.T) {
 	}
 	defer s.Close()
 	var ver int
-	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != 9 {
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != 10 {
 		t.Fatalf("version=%d err=%v", ver, err)
 	}
 	if u, err := s.GetUser(ctx, "u1"); err != nil || u.Name != "U1" {

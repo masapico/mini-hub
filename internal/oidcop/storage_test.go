@@ -19,7 +19,7 @@ func newTestStorage(t *testing.T) (*opStorage, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newStorage(context.Background(), store, &config.OIDCProvider{Clients: []config.OIDCClient{{ID: "hrns"}}}, "/hub", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := newStorage(context.Background(), store, &config.OIDCProvider{}, "/hub", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

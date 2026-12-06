@@ -49,7 +49,7 @@ type harness struct {
 	browser  *http.Client
 }
 
-func newHarness(t *testing.T, mutate func(*config.OIDCProvider)) *harness {
+func newHarness(t *testing.T, mutate func(*domain.OIDCClient)) *harness {
 	t.Helper()
 	ctx := context.Background()
 	store, err := storetest.New(t, t.TempDir())
@@ -77,17 +77,18 @@ func newHarness(t *testing.T, mutate func(*config.OIDCProvider)) *harness {
 	h := &harness{t: t, srv: srv, store: store, issuer: "http://" + srv.Listener.Addr().String() + "/hub"}
 	h.redirect = "http://127.0.0.1:9/hrns/auth/callback"
 	h.logout = "http://127.0.0.1:9/hrns/"
-	cfg := config.Auth{Mode: config.AuthModeProvider, Provider: &config.OIDCProvider{
-		Issuer: h.issuer,
-		Clients: []config.OIDCClient{{
-			ID: clientID, Name: "duckhrns", SecretHash: string(secretHash),
-			RedirectURIs: []string{h.redirect}, PostLogoutRedirectURIs: []string{h.logout},
-			LaunchURL: "/hrns/", Description: "業務データ処理",
-		}},
-	}}
-	if mutate != nil {
-		mutate(cfg.Provider)
+	registered := domain.OIDCClient{
+		ID: clientID, Name: "duckhrns", SecretHash: string(secretHash), Enabled: true,
+		RedirectURIs: []string{h.redirect}, PostLogoutRedirectURIs: []string{h.logout},
+		LaunchURL: "/hrns/", Description: "業務データ処理",
 	}
+	if mutate != nil {
+		mutate(&registered)
+	}
+	if err := store.SaveOIDCClient(ctx, &registered); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Auth{Mode: config.AuthModeProvider, Provider: &config.OIDCProvider{Issuer: h.issuer}}
 	if err := cfg.Validate("/hub"); err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +427,7 @@ func TestLoginDestination(t *testing.T) {
 }
 
 func TestAllowedGroupsLimitSignInAndApps(t *testing.T) {
-	h := newHarness(t, func(p *config.OIDCProvider) { p.Clients[0].AllowedGroups = []string{"org-shuno"} })
+	h := newHarness(t, func(c *domain.OIDCClient) { c.AllowedGroups = []string{"org-shuno"} })
 	if status, _ := h.exchange(h.code("alice"), verifier, clientSecret); status != http.StatusOK {
 		t.Fatalf("allowed user status=%d", status)
 	}
@@ -434,16 +435,16 @@ func TestAllowedGroupsLimitSignInAndApps(t *testing.T) {
 	if u.Query().Get("error") != "access_denied" {
 		t.Fatalf("bob redirect=%s", u)
 	}
-	if apps := h.provider.Apps([]string{"org-shuno"}); len(apps) != 1 || apps[0].Name != "duckhrns" || apps[0].URL != "/hrns/" {
+	if apps, _ := h.provider.Apps(context.Background(), []string{"org-shuno"}); len(apps) != 1 || apps[0].Name != "duckhrns" || apps[0].URL != "/hrns/" {
 		t.Fatalf("apps=%v", apps)
 	}
-	if apps := h.provider.Apps([]string{"org-shimin"}); len(apps) != 0 {
+	if apps, _ := h.provider.Apps(context.Background(), []string{"org-shimin"}); len(apps) != 0 {
 		t.Fatalf("apps for bob=%v", apps)
 	}
 }
 
 func TestRoleAssignedToGroupAllowsSignInAndAddsClaim(t *testing.T) {
-	h := newHarness(t, func(p *config.OIDCProvider) { p.Clients[0].AllowedGroups = []string{"app-hrns"} })
+	h := newHarness(t, func(c *domain.OIDCClient) { c.AllowedGroups = []string{"app-hrns"} })
 	ctx := context.Background()
 	for _, g := range []domain.Group{
 		{Version: domain.Version, ID: "org-shimin", Name: "市民課"},

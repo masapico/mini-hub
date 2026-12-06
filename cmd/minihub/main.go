@@ -56,9 +56,6 @@ func run() (runErr error) {
 	if len(os.Args) > 1 && os.Args[1] == "retention" {
 		return retention(os.Args[2:])
 	}
-	if len(os.Args) > 1 && os.Args[1] == "oidc-client-secret" {
-		return oidcClientSecret(os.Args[2:], os.Stdout)
-	}
 	configPath := flag.String("config", config.DefaultFilename, "configuration file")
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP or HTTPS listen address")
 	basePath := flag.String("base-path", "", "URL base path (for example /hub)")
@@ -188,22 +185,21 @@ func run() (runErr error) {
 		}
 		provider.Register(mux)
 		webOptions.ResolveLoginDestination = provider.LoginDestination
-		apiOptions = append(apiOptions, httpapi.WithApps(func(groups []string) []httpapi.AppLink {
-			apps := provider.Apps(groups)
+		apiOptions = append(apiOptions, httpapi.WithApps(func(ctx context.Context, groups []string) ([]httpapi.AppLink, error) {
+			apps, err := provider.Apps(ctx, groups)
+			if err != nil {
+				return nil, err
+			}
 			links := make([]httpapi.AppLink, len(apps))
 			for i, app := range apps {
 				links[i] = httpapi.AppLink{ID: app.ID, Name: app.Name, Description: app.Description, URL: app.URL}
 			}
-			return links
-		}))
-		apiOptions = append(apiOptions, httpapi.WithOIDCClients(func() []httpapi.OIDCClientView {
-			views := make([]httpapi.OIDCClientView, len(cfg.Auth.Provider.Clients))
-			for i, c := range cfg.Auth.Provider.Clients {
-				views[i] = httpapi.OIDCClientView{ID: c.ID, Name: c.Name, Description: c.Description, LaunchURL: c.LaunchURL, RedirectURIs: c.RedirectURIs, PostLogoutRedirectURIs: c.PostLogoutRedirectURIs, AllowedGroups: c.AllowedGroups}
-			}
-			return views
-		}))
-		logger.Info("OpenID Provider enabled", "issuer", cfg.Auth.Provider.Issuer, "clients", len(cfg.Auth.Provider.Clients))
+			return links, nil
+		}), httpapi.WithOIDCClientAdmin())
+		if cfg.Auth.Provider.HasLegacyClients() {
+			logger.Warn("auth.provider.clients in the configuration file is ignored; register client applications from the admin page (/admin)")
+		}
+		logger.Info("OpenID Provider enabled", "issuer", cfg.Auth.Provider.Issuer)
 	}
 	mux.Handle("/api/realtime", hub)
 	mux.Handle("/api/", httpapi.New(svc, sessions, logger, apiOptions...))
