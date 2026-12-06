@@ -198,7 +198,7 @@ try {
         id('appRedirects').value = ${JSON.stringify(rp + '/cb')};
         id('appLogoutRedirects').value = ${JSON.stringify(rp + '/bye')};
         id('appLaunchURL').value = ${JSON.stringify(rp + '/start')};
-        for (const option of id('appGroups').options) option.selected = option.value === 'apps';
+        for (const input of id('appGroups').querySelectorAll('input[type=checkbox]')) input.checked = input.value === 'apps';
         id('appForm').requestSubmit();
     })(x => document.getElementById(x))`);
     await wait("!document.getElementById('appSecretNotice').classList.contains('hidden') && document.getElementById('createdAppSecret').value !== ''");

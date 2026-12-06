@@ -534,29 +534,14 @@ function renderAIGroupCheckboxes(selectedGroupIDs = []) {
     const selectedSet = new Set(selectedGroupIDs || []);
     const groups = Array.from(S.groups.entries()).map(([id, name]) => ({ id, name }));
     for (const group of groups) {
-        const label = document.createElement("label");
-        label.className = "group-check-row";
-        label.innerHTML = '<input class="form-check-input" type="checkbox"><span></span><small></small>';
-        const input = label.querySelector("input");
-        input.value = group.id;
-        input.checked = selectedSet.has(group.id);
-        label.querySelector("span").textContent = group.name;
-        label.querySelector("small").textContent = S.groupKinds?.get(group.id) === "role" ? `${group.id} · ロール` : group.id;
-        host.append(label);
+        host.append(groupCheckRow(group.id, group.name,
+            S.groupKinds?.get(group.id) === "role" ? `${group.id} · ロール` : group.id, selectedSet.has(group.id)));
     }
-    if (!groups.length) {
-        const empty = document.createElement("div");
-        empty.className = "group-list-empty";
-        empty.textContent = "登録されているグループはありません";
-        host.append(empty);
-    }
+    if (!groups.length) host.append(groupListEmpty("登録されているグループはありません"));
 }
 
 function getSelectedAIGroupIDs() {
-    return Array.from(
-        document.querySelectorAll("#aiGroupsList input[type='checkbox']:checked"),
-        (input) => input.value,
-    );
+    return selectedGroups("aiGroupsList");
 }
 
 function showAIPane(mode, account = null) {
@@ -760,9 +745,9 @@ const split = (x) =>
 
 function renderUserGroups(groupIDs) {
     const selected = new Set(groupIDs || []);
-    for (const option of [...$("editgroups").options, ...$("editroles").options]) option.selected = selected.has(option.value);
+    for (const input of document.querySelectorAll("#editgroups input[type='checkbox'], #editroles input[type='checkbox']")) input.checked = selected.has(input.value);
 }
-// selectedUserGroups joins a user form's two selects: groups and roles.
+// selectedUserGroups joins a user form's two checklists: groups and roles.
 const selectedUserGroups = (prefix) => [...selectedGroups(`${prefix}groups`), ...selectedGroups(`${prefix}roles`)];
 
 function editUser(u, row) {
@@ -1275,32 +1260,24 @@ function renderAppList() {
 // populateAppGroups lists roles first, then organization groups. A group
 // that was deleted after it was allowed stays listed so it can be removed.
 function populateAppGroups(selected = []) {
-    const select = $("appGroups");
+    const host = $("appGroups");
     const chosen = new Set(selected);
-    const option = (id, name) => {
-        const o = document.createElement("option");
-        o.value = id;
-        o.textContent = name ? `${name} (${id})` : `${id}（削除済み）`;
-        o.selected = chosen.has(id);
-        return o;
+    const heading = (text) => {
+        const h = document.createElement("div");
+        h.className = "group-check-heading";
+        h.textContent = text;
+        return h;
     };
     const groups = Array.from(S.groups, ([id, name]) => ({ id, name, kind: S.groupKinds?.get(id) || "" }));
-    const sections = [["ロール", groups.filter((g) => g.kind === "role")], ["グループ", groups.filter((g) => g.kind !== "role")]];
-    select.replaceChildren();
+    const missing = selected.filter((id) => !S.groups.has(id)).map((id) => ({ id, name: "" }));
+    const sections = [["ロール", groups.filter((g) => g.kind === "role")], ["グループ", groups.filter((g) => g.kind !== "role")], ["見つからないグループ", missing]];
+    host.replaceChildren();
     for (const [label, list] of sections) {
         if (!list.length) continue;
-        const optgroup = document.createElement("optgroup");
-        optgroup.label = label;
-        optgroup.append(...list.map((g) => option(g.id, g.name)));
-        select.append(optgroup);
+        host.append(heading(label), ...list.map((g) =>
+            groupCheckRow(g.id, g.name || `${g.id}（削除済み）`, g.name ? g.id : "", chosen.has(g.id))));
     }
-    const missing = selected.filter((id) => !S.groups.has(id));
-    if (missing.length) {
-        const optgroup = document.createElement("optgroup");
-        optgroup.label = "見つからないグループ";
-        optgroup.append(...missing.map((id) => option(id, "")));
-        select.append(optgroup);
-    }
+    if (!host.children.length) host.append(groupListEmpty("登録されているロール・グループはありません"));
 }
 
 function fillAppForm(app) {
@@ -1409,7 +1386,7 @@ $("appForm").onsubmit = async (e) => {
         redirectUris: appLines("appRedirects"),
         postLogoutRedirectUris: appLines("appLogoutRedirects"),
         launchUrl: $("appLaunchURL").value.trim(),
-        allowedGroups: Array.from($("appGroups").selectedOptions, (o) => o.value),
+        allowedGroups: selectedGroups("appGroups"),
         enabled: $("appEnabled").checked,
     };
     if (isNew) body.id = $("appID").value.trim();

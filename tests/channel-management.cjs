@@ -248,14 +248,21 @@ async function assertModalFits(page, modalID) {
         assert(await admin.locator('#pane-ai').isHidden());
         await admin.locator('[data-pane-link="users"]').click();
         await admin.locator('#pane-users').waitFor({ state: 'visible' });
-        assert.equal(await admin.locator('#editgroups option').count(), 2);
-        assert.deepEqual(await admin.locator('#editroles option').evaluateAll(options => options.map(option => option.value)), ['hrns-admin']);
+        assert.equal(await admin.locator('#editgroups input[type=checkbox]').count(), 2);
+        assert.deepEqual(await admin.locator('#editroles input[type=checkbox]').evaluateAll(inputs => inputs.map(input => input.value)), ['hrns-admin']);
         // The user editor summarizes groups, roles (direct or through a group) and apps.
         await admin.evaluate(() => editUser({ id: 'u001', name: '経由ユーザー', role: 'user', enabled: true, groups: ['sales'] }, null));
         await admin.waitForFunction(() => $('userAccessBody').textContent.includes('ポータル'));
         const accessText = await admin.locator('#userAccessBody').innerText();
         for (const expected of ['所属グループ', '営業', 'duckhrns管理', '「営業」経由', '「duckhrns管理」で許可', '全員に許可'])
             assert(accessText.includes(expected), accessText);
+        // A second click clears a checked group, even the only one.
+        const salesGroup = admin.locator('#editgroups input[value="sales"]');
+        assert.equal(await salesGroup.isChecked(), true);
+        await salesGroup.click();
+        assert.equal(await salesGroup.isChecked(), false);
+        await salesGroup.click();
+        assert.equal(await salesGroup.isChecked(), true);
         await admin.evaluate(() => {
             const longID = 'a'.repeat(64), longName = '長い表示名'.repeat(20);
             const user = document.createElement('button');
@@ -266,9 +273,7 @@ async function assertModalFits(page, modalID) {
             $('userList').append(user);
             $('one').classList.add('hidden');
             $('editUser').classList.remove('hidden');
-            const option = document.createElement('option');
-            option.textContent = longName;
-            $('editgroups').append(option);
+            $('editgroups').append(groupCheckRow(longID, longName, longID, false));
             $('groupEmpty').classList.add('hidden');
             $('groupDetail').classList.remove('hidden');
             $('groupDetailTitle').textContent = longName;

@@ -106,7 +106,9 @@
     .admin-create-panel h3 { margin: 0 0 10px; font-size: var(--fs-md, 1rem); font-weight: 800; }
     /* Shown instead of the list and form when minihub is not an OpenID Provider. */
     #appsDisabled { grid-column: 1 / -1; }
-    #appGroups optgroup { font-style: normal; }
+    /* Group checklists in forms stay short enough to keep the save button in view. */
+    .field .group-check-list { max-height: 200px; margin-bottom: 4px; background: #fff; }
+    .group-check-heading { padding: 6px 11px; border-bottom: 1px solid #e8ece8; background: var(--surface-muted, #f8fafc); color: #475569; font-size: var(--fs-xs, .75rem); font-weight: 700; }
     /* A few short lines each; .field textarea is sized for message bodies. */
     #appForm .field textarea { height: 5.5em; }
 

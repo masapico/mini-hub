@@ -66,21 +66,37 @@ async function loadGroups() {
     const groups = await api("/api/groups");
     S.groups = new Map(groups.map((group) => [group.id, group.name]));
     S.groupKinds = new Map(groups.map((group) => [group.id, group.kind || ""]));
-    // Each select lists one kind: organization groups ("") or roles ("role").
-    document.querySelectorAll(".group-select").forEach((select) => {
-        const selected = new Set(Array.from(select.selectedOptions, (option) => option.value));
-        const kind = select.dataset.groupKind || "";
-        select.replaceChildren(...groups.filter((group) => (group.kind || "") === kind).map((group) => {
-            const option = document.createElement("option");
-            option.value = group.id;
-            option.textContent = `${group.name} (${group.id})`;
-            option.selected = selected.has(group.id);
-            return option;
-        }));
+    // Each checklist lists one kind: organization groups ("") or roles ("role").
+    // Checked boxes stay checked across reloads.
+    document.querySelectorAll(".group-select").forEach((list) => {
+        const selected = new Set(selectedGroups(list.id));
+        const kind = list.dataset.groupKind || "";
+        const rows = groups.filter((group) => (group.kind || "") === kind)
+            .map((group) => groupCheckRow(group.id, group.name, group.id, selected.has(group.id)));
+        list.replaceChildren(...(rows.length ? rows : [groupListEmpty(kind === "role" ? "登録されているロールはありません" : "登録されているグループはありません")]));
     });
     return groups;
 }
-const selectedGroups = (id) => Array.from($(id).selectedOptions, (option) => option.value);
+
+// groupCheckRow is one checkbox row of a group checklist: clicking toggles it.
+function groupCheckRow(id, name, note, checked) {
+    const label = document.createElement("label");
+    label.className = "group-check-row";
+    label.innerHTML = '<input class="form-check-input" type="checkbox"><span></span><small></small>';
+    const input = label.querySelector("input");
+    input.value = id;
+    input.checked = checked;
+    label.querySelector("span").textContent = name;
+    label.querySelector("small").textContent = note;
+    return label;
+}
+function groupListEmpty(text) {
+    const empty = document.createElement("div");
+    empty.className = "group-list-empty";
+    empty.textContent = text;
+    return empty;
+}
+const selectedGroups = (id) => Array.from($(id).querySelectorAll("input[type='checkbox']:checked"), (input) => input.value);
 
 async function loadChannels() {
     await loadGroups();

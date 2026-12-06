@@ -891,9 +891,11 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 		`id="groupMembers"`,
 		`id="groupCandidates"`,
 		`id="deleteGroup"`,
-		`id="editgroups" class="form-select dads-select group-select" data-group-kind="" multiple`,
-		`id="editroles" class="form-select dads-select group-select" data-group-kind="role" multiple`,
-		`id="newroles" class="form-select dads-select group-select" data-group-kind="role" multiple`,
+		`id="newgroups" class="group-check-list group-select" data-group-kind="" role="group"`,
+		`id="editgroups" class="group-check-list group-select" data-group-kind="" role="group"`,
+		`id="editroles" class="group-check-list group-select" data-group-kind="role" role="group"`,
+		`id="newroles" class="group-check-list group-select" data-group-kind="role" role="group"`,
+		`class="group-check-list" id="appGroups" role="group"`,
 		`<a href="#roles" data-pane-link="roles">`,
 		`id="changeGroupKind"`,
 		`id="groupAppsSection"`,
@@ -930,6 +932,11 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 			t.Fatalf("group manager script does not contain %q", expected)
 		}
 	}
+	// Groups and roles are chosen with checkboxes, which a second click clears;
+	// a multiple select needs Ctrl/⌘ to clear the last choice.
+	if strings.Contains(page, ` multiple`) {
+		t.Fatal("admin page still uses a multiple select for groups or roles")
+	}
 	// The kind is chosen by the menu (グループ or アプリ権限), not by a select.
 	for _, removed := range []string{`id="gkind"`, `id="groupKind"`} {
 		if strings.Contains(page, removed) {
@@ -939,7 +946,7 @@ func TestGroupManagerSupportsDetailMembershipAndReadOnlyUserGroups(t *testing.T)
 	pageScript := request(t, handler, "/js/admin-page.js").Body.String()
 	for _, expected := range []string{
 		`const panes = ["users", "groups", "roles",`,
-		`const kind = select.dataset.groupKind || "";`,
+		`const kind = list.dataset.groupKind || "";`,
 		`history.replaceState(null, "", hashFor(pane, id));`,
 	} {
 		if !strings.Contains(pageScript, expected) {

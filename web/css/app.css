@@ -744,11 +744,6 @@ body {
     font-size: var(--fs-xs);
     line-height: 1.45;
 }
-.field .group-select {
-    min-height: 104px;
-    background: #fff;
-    color: #1e293b;
-}
 .field .member-select {
     min-height: 148px;
     background: #fff;
@@ -759,14 +754,6 @@ body {
     border-radius: 5px;
 }
 .field .member-select option:checked {
-    background: #e2e8f0 linear-gradient(#e2e8f0, #e2e8f0);
-    color: #1e293b;
-}
-.field .group-select option {
-    padding: 7px 9px;
-    border-radius: 5px;
-}
-.field .group-select option:checked {
     background: #e2e8f0 linear-gradient(#e2e8f0, #e2e8f0);
     color: #1e293b;
 }
@@ -1536,8 +1523,7 @@ label.channel-membership-row { cursor: pointer; }
     background: var(--surface-selected);
     color: var(--ink);
 }
-.field .member-select option:checked,
-.field .group-select option:checked {
+.field .member-select option:checked {
     background: #e2e8f0 linear-gradient(#e2e8f0, #e2e8f0);
     color: var(--ink);
 }
