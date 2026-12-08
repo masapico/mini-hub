@@ -2,12 +2,14 @@ package realtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,7 +45,8 @@ func TestPresenceConnectionProfile(t *testing.T) {
 		func(r *http.Request) (string, error) { return r.URL.Query().Get("user"), nil },
 		svc.CanReadChannel, svc.CanPostChannel, nil,
 	)
-	hub.SetPresenceCandidates(svc.MentionCandidateIDs)
+	hub.SetPresenceMembers(svc.PresenceMemberIDs)
+	hub.SetPresenceInterval(250 * time.Millisecond)
 	server := httptest.NewServer(hub)
 	defer server.Close()
 	defer hub.Close()
@@ -54,6 +57,7 @@ func TestPresenceConnectionProfile(t *testing.T) {
 		}
 	}()
 	var wg sync.WaitGroup
+	var received atomic.Int64
 	errors := make(chan error, users)
 	started := time.Now()
 	for i := 0; i < users; i++ {
@@ -66,13 +70,38 @@ func TestPresenceConnectionProfile(t *testing.T) {
 		go func(c *websocket.Conn) {
 			defer wg.Done()
 			_ = c.SetReadDeadline(time.Now().Add(60 * time.Second))
+			// The view is the snapshot with every later change applied.
+			var online map[string]bool
 			for {
-				var event realtime.Event
-				if err := c.ReadJSON(&event); err != nil {
+				_, data, err := c.ReadMessage()
+				if err != nil {
 					errors <- err
 					return
 				}
-				if event.Type == "presence_snapshot" && event.OnlineUserIDs != nil && len(*event.OnlineUserIDs) == users-1 {
+				received.Add(int64(len(data)))
+				var event realtime.Event
+				if err := json.Unmarshal(data, &event); err != nil {
+					errors <- err
+					return
+				}
+				switch event.Type {
+				case "presence_snapshot":
+					online = make(map[string]bool)
+					for _, id := range *event.OnlineUserIDs {
+						online[id] = true
+					}
+				case "presence_changed":
+					if online == nil {
+						continue
+					}
+					for _, id := range event.Online {
+						online[id] = true
+					}
+					for _, id := range event.Offline {
+						delete(online, id)
+					}
+				}
+				if online != nil && len(online) == users-1 {
 					return
 				}
 			}
@@ -86,5 +115,5 @@ func TestPresenceConnectionProfile(t *testing.T) {
 	for err := range errors {
 		t.Errorf("presence connection failed: %v", err)
 	}
-	t.Logf("500 watches reached the final snapshot in %s", time.Since(started))
+	t.Logf("500 watches reached the final state in %s; clients received %d bytes", time.Since(started), received.Load())
 }

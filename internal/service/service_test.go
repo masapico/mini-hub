@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -156,37 +157,46 @@ func setup(t *testing.T) *service.Service {
 	return service.New(store)
 }
 
-func TestMentionCandidateIDsRespectMembership(t *testing.T) {
+func presenceMembers(t *testing.T, svc *service.Service, userID, channelID string) (string, error) {
+	t.Helper()
+	ids, err := svc.PresenceMemberIDs(context.Background(), userID, channelID)
+	// The returned slice is shared with the cache; sort a copy.
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	return strings.Join(sorted, ","), err
+}
+
+func TestPresenceMemberIDsRespectMembership(t *testing.T) {
 	svc := setup(t)
 	ctx := context.Background()
 	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "secret", Name: "Secret", Type: domain.ChannelPrivate, Members: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := svc.MentionCandidateIDs(ctx, "alice", "secret")
-	if err != nil || len(ids) != 1 || ids[0] != "admin" {
-		t.Fatalf("candidate IDs=%v error=%v", ids, err)
+	if ids, err := presenceMembers(t, svc, "alice", "secret"); err != nil || ids != "admin,alice" {
+		t.Fatalf("member IDs=%v error=%v", ids, err)
 	}
-	if _, err := svc.MentionCandidateIDs(ctx, "bob", "secret"); !errors.Is(err, service.ErrNotFound) {
+	if _, err := svc.PresenceMemberIDs(ctx, "bob", "secret"); !errors.Is(err, service.ErrNotFound) {
 		t.Fatalf("nonmember access=%v", err)
 	}
 	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "general", Name: "General", Type: domain.ChannelPublic, Members: []string{"alice"}}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := svc.MentionCandidateIDs(ctx, "alice", "general")
-	if err != nil || len(before) != 1 || before[0] != "admin" {
-		t.Fatalf("before join=%v %v", before, err)
+	// A public channel shows its member list to anyone, but presence only to members.
+	if _, err := svc.PresenceMemberIDs(ctx, "bob", "general"); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("public nonmember access=%v", err)
+	}
+	if ids, err := presenceMembers(t, svc, "alice", "general"); err != nil || ids != "admin,alice" {
+		t.Fatalf("before join=%v %v", ids, err)
 	}
 	if _, err := svc.JoinChannel(ctx, "bob", "general"); err != nil {
 		t.Fatal(err)
 	}
-	after, err := svc.MentionCandidateIDs(ctx, "alice", "general")
-	sort.Strings(after)
-	if err != nil || len(after) != 2 || after[0] != "admin" || after[1] != "bob" {
-		t.Fatalf("after join=%v %v", after, err)
+	if ids, err := presenceMembers(t, svc, "alice", "general"); err != nil || ids != "admin,alice,bob" {
+		t.Fatalf("after join=%v %v", ids, err)
 	}
 }
 
-func TestMentionCandidateIDsRefreshAfterGroupChange(t *testing.T) {
+func TestPresenceMemberIDsRefreshAfterGroupChange(t *testing.T) {
 	svc := setup(t)
 	ctx := context.Background()
 	if _, err := svc.CreateGroup(ctx, "admin", domain.Group{ID: "sales", Name: "Sales"}); err != nil {
@@ -195,22 +205,19 @@ func TestMentionCandidateIDsRefreshAfterGroupChange(t *testing.T) {
 	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "team", Name: "Team", Type: domain.ChannelPrivate, Groups: []string{"sales"}}); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := svc.MentionCandidateIDs(ctx, "admin", "team")
-	if err != nil || len(ids) != 0 {
+	if ids, err := presenceMembers(t, svc, "admin", "team"); err != nil || ids != "admin" {
 		t.Fatalf("initial=%v %v", ids, err)
 	}
 	if _, err := svc.ChangeGroupMembers(ctx, "admin", "sales", []string{"alice"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	ids, err = svc.MentionCandidateIDs(ctx, "admin", "team")
-	if err != nil || len(ids) != 1 || ids[0] != "alice" {
+	if ids, err := presenceMembers(t, svc, "admin", "team"); err != nil || ids != "admin,alice" {
 		t.Fatalf("after add=%v %v", ids, err)
 	}
 	if _, err := svc.ChangeGroupMembers(ctx, "admin", "sales", nil, []string{"alice"}); err != nil {
 		t.Fatal(err)
 	}
-	ids, err = svc.MentionCandidateIDs(ctx, "admin", "team")
-	if err != nil || len(ids) != 0 {
+	if ids, err := presenceMembers(t, svc, "admin", "team"); err != nil || ids != "admin" {
 		t.Fatalf("after removal=%v %v", ids, err)
 	}
 }

@@ -50,6 +50,9 @@ const {spawn} = require('node:child_process');
         await api(admin, '/api/channels', 'POST', {id: 'general', name: 'General', type: 'public'});
         await api(bob, '/api/channels/general/join', 'POST');
         const root = await api(admin, '/api/channels/general/messages', 'POST', {text: 'Question'});
+        // Carol has not joined general: its member list is visible to her, presence is not.
+        await api(admin, '/api/users', 'POST', {users: [{id: 'carol', name: '佐藤', password, role: 'user'}]});
+        const carol = await login('carol');
         browser = await chromium.launch({executablePath: process.env.BROWSER_PATH, headless: true});
         const context = async session => {
             const ctx = await browser.newContext();
@@ -59,10 +62,26 @@ const {spawn} = require('node:child_process');
         };
         const adminContext = await context(admin);
         const adminPage = await adminContext.newPage();
+        const sent = [];
+        adminPage.on('websocket', ws => ws.on('framesent', frame => {
+            try { sent.push(JSON.parse(frame.payload)); } catch {}
+        }));
         await adminPage.goto(base);
         await adminPage.waitForFunction(() => S.me && S.ws?.readyState === WebSocket.OPEN);
         await adminPage.evaluate(() => select('general'));
         await adminPage.waitForFunction(() => S.channel?.id === 'general');
+        // The desktop channel info panel is open by default and shows member presence.
+        const bobRow = adminPage.locator('#members [data-user-id="bob"]');
+        const adminRow = adminPage.locator('#members [data-user-id="admin"]');
+        const rowState = row => row.evaluate(element => element.classList.contains('presence-online') ? 'online' :
+            element.classList.contains('presence-offline') ? 'offline' : 'none');
+        const waitRow = async (row, state) => {
+            for (let i = 0; i < 150 && await rowState(row) !== state; i++) await new Promise(resolve => setTimeout(resolve, 100));
+            assert.equal(await rowState(row), state);
+        };
+        await waitRow(bobRow, 'offline');
+        await waitRow(adminRow, 'online');
+        assert.match(await bobRow.locator('.presence-label').textContent(), /未接続/);
         await adminPage.locator('#mentionButton').click();
         const mainOption = adminPage.locator('#mentionOptions [data-user-id="bob"]');
         await mainOption.locator('small').getByText('未接続', {exact: false}).waitFor();
@@ -72,6 +91,7 @@ const {spawn} = require('node:child_process');
         await bobPage1.waitForFunction(() => S.ws?.readyState === WebSocket.OPEN);
         await mainOption.locator('small').getByText('接続中', {exact: false}).waitFor();
         assert.ok(await mainOption.evaluate(option => option.classList.contains('presence-online')));
+        await waitRow(bobRow, 'online');
         const bobPage2 = await bobContext.newPage();
         await bobPage2.goto(base);
         await bobPage2.waitForFunction(() => S.ws?.readyState === WebSocket.OPEN);
@@ -80,6 +100,11 @@ const {spawn} = require('node:child_process');
         assert.ok(await mainOption.evaluate(option => option.classList.contains('presence-online')));
         await bobPage2.close();
         await mainOption.locator('small').getByText('未接続', {exact: false}).waitFor();
+        await waitRow(bobRow, 'offline');
+        // The picker and the panel share one watch: closing the picker keeps the panel's.
+        await adminPage.keyboard.press('Escape');
+        await adminPage.waitForFunction(() => S.mainMentionChannel === null);
+        assert.equal(sent.filter(event => event.type === 'presence_unwatch').length, 0);
         await adminPage.evaluate(seq => openThread('general', seq), root.seq);
         await adminPage.waitForFunction(() => T.current?.channel === 'general');
         await adminPage.locator('#threadMentionButton').click();
@@ -92,7 +117,32 @@ const {spawn} = require('node:child_process');
         assert.ok(await threadOption.evaluate(option => option.classList.contains('presence-online')));
         await bobPage3.close();
         await threadOption.locator('small').getByText('未接続', {exact: false}).waitFor();
-        console.log('PASS: main and thread mention presence, two tabs, last disconnect');
+        await adminPage.evaluate(() => closeThread(false));
+        await adminPage.waitForFunction(() => !T.current);
+        // Collapsing the panel unwatches; expanding watches again with a fresh snapshot.
+        await adminPage.evaluate(() => setDesktopChannelInfoCollapsed(true));
+        await adminPage.waitForFunction(() => S.memberPresenceChannel === null && !S.presenceRefs.size);
+        assert.ok(sent.some(event => event.type === 'presence_unwatch' && event.channelId === 'general'));
+        await waitRow(bobRow, 'none');
+        const watches = sent.filter(event => event.type === 'presence_watch').length;
+        await adminPage.evaluate(() => setDesktopChannelInfoCollapsed(false));
+        await waitRow(bobRow, 'offline');
+        assert.equal(sent.filter(event => event.type === 'presence_watch').length, watches + 1);
+        const carolPage = await (await context(carol)).newPage();
+        const carolSent = [];
+        carolPage.on('websocket', ws => ws.on('framesent', frame => {
+            try { carolSent.push(JSON.parse(frame.payload)); } catch {}
+        }));
+        await carolPage.goto(base);
+        await carolPage.waitForFunction(() => S.me && S.ws?.readyState === WebSocket.OPEN);
+        await carolPage.evaluate(() => select('general'));
+        await carolPage.waitForFunction(() => S.channel?.id === 'general');
+        const carolView = carolPage.locator('#members [data-user-id="admin"]');
+        await carolView.waitFor();
+        assert.equal(await rowState(carolView), 'none');
+        assert.equal(await carolPage.evaluate(() => S.memberPresenceChannel), null);
+        assert.ok(!carolSent.some(event => event.type === 'presence_watch'));
+        console.log('PASS: main and thread mention presence, two tabs, last disconnect, member list presence');
     } finally {
         await browser?.close();
         app.kill();

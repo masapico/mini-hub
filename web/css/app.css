@@ -687,6 +687,26 @@ body {
 .member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member .role { max-width: 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-self { flex-shrink: 0; font-size: var(--fs-xs); color: var(--muted); }
+/* Connection state matches the mention picker: tinted avatar plus a filled (online) or hollow (offline) dot. */
+.member .mini { position: relative; }
+.member .presence-dot { display: none; }
+.member.presence-online .mini,
+.member.presence-offline .mini { overflow: visible; }
+.member.presence-online .mini { background: #d7f5e2; color: #116b3b; }
+.member.presence-online .presence-dot,
+.member.presence-offline .presence-dot {
+    display: block;
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--surface-subtle);
+    box-sizing: border-box;
+}
+.member.presence-online .presence-dot { background: #1a8f50; }
+.member.presence-offline .presence-dot { background: #fff; box-shadow: inset 0 0 0 2px #94a3b8; }
 .role {
     margin-left: auto;
     font-size: var(--fs-xs);
@@ -1090,7 +1110,7 @@ label.channel-membership-row { cursor: pointer; }
 .channel-membership-identity small { display: block; color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; }
 .channel-membership-row button { flex-shrink: 0; font-size: var(--fs-xs); }
 #channelCandidateActions { flex-shrink: 0; margin-top: 8px; }
-.channel-membership-footer { flex-shrink: 0; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface, #fff); }
+.channel-membership-footer { flex-shrink: 0; padding-top: 10px; border-top: 1px solid var(--line); background: #fff; }
 .channel-membership-footer .channel-management-actions { margin-top: 6px; }
 #channelManagementModal .channel-manager-detail { overflow-y: auto; }
 @media (max-width: 767px) {

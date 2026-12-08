@@ -329,8 +329,9 @@ func (s *Service) ListUserDirectory(ctx context.Context, userID string) ([]domai
 	return enabled, nil
 }
 
-// MentionCandidateIDs returns the users visible in the existing channel mention picker.
-func (s *Service) MentionCandidateIDs(ctx context.Context, userID, channelID string) ([]string, error) {
+// PresenceMemberIDs returns the enabled members of a channel, the caller included, whose
+// connection state a poster may see. The slice is shared with the cache and must not be modified.
+func (s *Service) PresenceMemberIDs(ctx context.Context, userID, channelID string) ([]string, error) {
 	if err := s.canPost(ctx, userID, channelID); err != nil {
 		return nil, err
 	}
@@ -356,13 +357,7 @@ func (s *Service) MentionCandidateIDs(ctx context.Context, userID, channelID str
 		s.presenceMembers[channelID] = members
 	}
 	s.presenceMu.Unlock()
-	ids := make([]string, 0, len(members))
-	for _, id := range members {
-		if id != userID {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
+	return members, nil
 }
 
 func (s *Service) ListGroups(ctx context.Context, userID string) ([]domain.Group, error) {

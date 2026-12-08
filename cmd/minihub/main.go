@@ -137,7 +137,7 @@ func run() (runErr error) {
 	ttl, _ := time.ParseDuration(cfg.Server.SessionTTL)
 	sessions := auth.NewManagerWithCookiePath(store, *secureCookie, ttl, *basePath+"/")
 	hub := realtime.New(sessions.Authenticate, svc.CanReadChannel, svc.CanPostChannel, logger)
-	hub.SetPresenceCandidates(svc.MentionCandidateIDs)
+	hub.SetPresenceMembers(svc.PresenceMemberIDs)
 	svc.SetMessagePublisher(hub)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

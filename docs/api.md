@@ -196,6 +196,16 @@ WebSocketはメッセージ本文ではなく、次のような軽量な更新�
 {"type":"channels_changed"}
 ```
 
+接続状態は、クライアントが `presence_watch` とチャンネルIDを送ると購読でき、`presence_unwatch` で購読をやめます。購読できるのはそのチャンネルに投稿できる参加者だけで、それ以外は `presence_unavailable` が返ります。購読を始めると、まず接続中の参加者（本人を除く）が全量で届きます。その後は、状態が変わった参加者だけが約5秒ごとにまとめて届きます。`online` / `offline` の各IDはその時点の状態を表し、空の側は省略されます。`channels_changed` の後は購読が破棄されるため、送り直します。
+
+```json
+{"type":"presence_watch","channelId":"general"}
+{"type":"presence_snapshot","channelId":"general","onlineUserIds":["alice","bob"]}
+{"type":"presence_changed","channelId":"general","online":["carol"],"offline":["bob"]}
+{"type":"presence_unavailable","channelId":"secret"}
+{"type":"presence_unwatch","channelId":"general"}
+```
+
 入力中表示では、クライアントから `typing_start` / `typing_stop` とチャンネルIDを送り、返信入力の場合は対象の `threadRootSeq` も付けます。サーバーは認証済みユーザーIDと接続単位の識別子を付け、同じチャンネルを閲覧できる他ユーザーへ配信します。通常投稿と返信はそれぞれの入力欄に分けて表示され、返信は同じスレッドを開いている場合だけ見えます。入力本文は送信・保存されず、通知が途切れた場合も画面側で約5秒後に表示を消します。
 
 ## 予定調整の期間指定

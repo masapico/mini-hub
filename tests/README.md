@@ -106,7 +106,7 @@ THREAD_CONNECTION_PROFILE=1 go test ./internal/realtime -run TestThreadConnectio
 前者は索引構築・ヒープ差分・通常履歴・返信取得・要約・追記を測定します。後者は実サービスの認可を通る500ユーザーのWebSocketへ10返信／秒を60秒配信します。500ブラウザのHTTP再取得や500人の同時投稿を模擬したものではありません。
 
 返信ブラウザテストは参加者メンションの名前検索・挿入・取消／やり直し・通知先・取得失敗／遅延応答・グループ経由参加・500人候補表示も検証します。IMEは合成イベントであり、実機IME・タッチ操作の確認は別途行ってください。
-接続状態の表示は `presence-browser.cjs` で通常投稿とスレッド返信、複数タブ、最後の切断を確認します。Playwright を利用できる環境で、`NODE_PATH` と `BROWSER_PATH` を設定し、ビルドした実行ファイルの絶対パスを渡して実行してください。500人の同時購読は `PRESENCE_CONNECTION_PROFILE=1 go test ./internal/realtime -run TestPresenceConnectionProfile -count=1 -v` で検証できます。
+接続状態の表示は `presence-browser.cjs` で、通常投稿とスレッド返信のメンション候補、チャンネル情報の参加者一覧、複数タブ、最後の切断、パネルを閉じたときの購読解除、未参加者には表示しないことを確認します。状態の変化は約5秒ごとにまとめて届くため、待ち時間を含みます。Playwright を利用できる環境で、`NODE_PATH` と `BROWSER_PATH` を設定し、ビルドした実行ファイルの絶対パスを渡して実行してください。500人の同時購読は `PRESENCE_CONNECTION_PROFILE=1 go test ./internal/realtime -run TestPresenceConnectionProfile -count=1 -v` で検証できます。
 同テストは返信の見たまま書式、書式付き下書きの復元、リンク、16 KiB制限、プレーンテキスト貼り付け、省スペース表示も検証します。
 本流では、返信ボタンがリアクション操作行の末尾に並ぶことと、狭い画面で操作行が横にはみ出さないことも検証します。
 

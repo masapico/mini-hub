@@ -1562,6 +1562,7 @@ S.read = new Map();
 S.directory = new Map();
 S.presence = new Map();
 S.presenceRefs = new Map();
+S.memberPresenceChannel = null;
 S.mainMentionChannel = null;
 S.reactions = new Map();
 S.reactionUsers = new Map();
@@ -2028,6 +2029,7 @@ function setDesktopChannelInfoCollapsed(collapsed, persist = true) {
         updateChannelInfoToggle(!collapsed);
     }
     if (persist) saveUIPreference("channel-info-collapsed", collapsed);
+    syncMemberPresence();
 }
 
 function setChannelSectionCollapsed(type, collapsed, persist = true) {
@@ -2115,10 +2117,12 @@ function syncChannelInfoViewport() {
             S.channelInfoCollapsed,
         );
         updateChannelInfoToggle(!S.channelInfoCollapsed);
+        syncMemberPresence();
         return;
     }
     appShell.classList.remove("channel-info-collapsed");
     updateChannelInfoToggle(channelInfoPanel.classList.contains("show"));
+    syncMemberPresence();
 }
 
 channelInfoToggle.onclick = () => {
@@ -2146,7 +2150,9 @@ channelInfoPanel.addEventListener("show.bs.offcanvas", () => {
     closeMobileChannelNav("none");
     updateChannelInfoToggle(true);
 });
+channelInfoPanel.addEventListener("shown.bs.offcanvas", () => syncMemberPresence());
 channelInfoPanel.addEventListener("hidden.bs.offcanvas", () => {
+    syncMemberPresence();
     updateChannelInfoToggle(
         desktopChannelInfo.matches ? !S.channelInfoCollapsed : false,
     );
@@ -2216,7 +2222,7 @@ function channelMentionCandidates(channel, query = "") {
     }
     return [...candidates.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
-function watchMentionPresence(channelID) {
+function watchPresence(channelID) {
     const count = S.presenceRefs.get(channelID) || 0;
     S.presenceRefs.set(channelID, count + 1);
     if (count === 0) {
@@ -2225,7 +2231,7 @@ function watchMentionPresence(channelID) {
             S.ws.send(JSON.stringify({type: "presence_watch", channelId: channelID}));
     }
 }
-function unwatchMentionPresence(channelID) {
+function unwatchPresence(channelID) {
     if (!channelID) return;
     const count = S.presenceRefs.get(channelID) || 0;
     if (count > 1) { S.presenceRefs.set(channelID, count - 1); return; }
@@ -2242,24 +2248,74 @@ function updateMentionPresence(option) {
     option.querySelector("small").textContent = `@${option.dataset.userId} · ${status}`;
     option.setAttribute("aria-label", `${option.querySelector("b").textContent} ${status}`);
 }
-function handleMentionPresence(message) {
+function handlePresence(message) {
     if (!S.presenceRefs.has(message.channelId)) return;
-    S.presence.set(message.channelId, message.type === "presence_snapshot"
-        ? new Set(message.onlineUserIds || []) : null);
+    if (message.type === "presence_changed") {
+        // Changes carry each user's current state; before the snapshot arrives they are ignored.
+        const online = S.presence.get(message.channelId);
+        if (!online) return;
+        for (const id of message.online || []) online.add(id);
+        for (const id of message.offline || []) online.delete(id);
+    } else {
+        S.presence.set(message.channelId, message.type === "presence_snapshot"
+            ? new Set(message.onlineUserIds || []) : null);
+    }
     for (const option of document.querySelectorAll(".mention-option[data-presence-channel]"))
         if (option.dataset.presenceChannel === message.channelId) updateMentionPresence(option);
+    if (message.channelId === S.memberPresenceChannel) updateMemberPresenceRows();
 }
+// Resends every watch: after reconnecting, or after channels_changed dropped them on the server.
+function resendPresenceWatches() {
+    for (const channelID of S.presenceRefs.keys()) {
+        S.presence.set(channelID, null);
+        if (S.ws?.readyState === WebSocket.OPEN)
+            S.ws.send(JSON.stringify({type: "presence_watch", channelId: channelID}));
+    }
+}
+// The member list watches presence only while it is on screen in a visible tab, and only
+// for members: the server shows presence to posters, not to readers of a public channel.
+function syncMemberPresence() {
+    const channel = S.channel;
+    const panelOpen = desktopChannelInfo.matches ? !S.channelInfoCollapsed :
+        channelInfoPanel.classList.contains("show");
+    const wanted = channel && !channel.archivedAt && member(channel) && panelOpen &&
+        document.visibilityState === "visible" ? channel.id : null;
+    if (wanted === S.memberPresenceChannel) return;
+    const previous = S.memberPresenceChannel;
+    S.memberPresenceChannel = wanted;
+    if (wanted) watchPresence(wanted);
+    unwatchPresence(previous);
+    updateMemberPresenceRows();
+}
+function memberPresenceStatus(userID) {
+    const channelID = S.memberPresenceChannel;
+    if (!channelID || channelID !== S.channel?.id) return "";
+    if (userID === S.me?.id) return S.ws?.readyState === WebSocket.OPEN ? "接続中" : "状態不明";
+    const online = S.presence.get(channelID);
+    return !online ? "状態不明" : online.has(userID) ? "接続中" : "未接続";
+}
+function updateMemberPresence(row) {
+    const status = memberPresenceStatus(row.dataset.userId);
+    row.classList.toggle("presence-online", status === "接続中");
+    row.classList.toggle("presence-offline", status === "未接続");
+    row.querySelector(".presence-label").textContent = status ? `（${status}）` : "";
+    row.children[0].title = status;
+}
+function updateMemberPresenceRows() {
+    for (const row of $("members").querySelectorAll(".member[data-user-id]")) updateMemberPresence(row);
+}
+document.addEventListener("visibilitychange", () => syncMemberPresence());
 function openMainMentionPresence() {
     const channelID = S.channel?.id;
     if (!channelID || S.mainMentionChannel === channelID) return;
-    if (S.mainMentionChannel) unwatchMentionPresence(S.mainMentionChannel);
+    if (S.mainMentionChannel) unwatchPresence(S.mainMentionChannel);
     S.mainMentionChannel = channelID;
-    watchMentionPresence(channelID);
+    watchPresence(channelID);
 }
 function closeMainMentionMenu() {
     $("mentionMenu").classList.add("hidden");
     $("aiButton").setAttribute("aria-expanded", "false");
-    unwatchMentionPresence(S.mainMentionChannel);
+    unwatchPresence(S.mainMentionChannel);
     S.mainMentionChannel = null;
 }
 function mentionToken(id, name) {
@@ -2788,6 +2844,7 @@ select = async function (id) {
     if (selectionToken !== S.selectionToken) return;
     if (typeof threadChannelChanging === "function") threadChannelChanging(id);
     S.channel = selectedChannel;
+    syncMemberPresence();
 	if (typeof window.pollChannelSelected === "function") window.pollChannelSelected();
     if (typeof updateThreadControls === "function") updateThreadControls();
 	$("manageCurrentChannel").classList.toggle("hidden", !selectedChannel.capabilities?.manageMembers);
@@ -3339,8 +3396,7 @@ realtime = function () {
     socket.onopen = () => {
         if (S.ws === socket) {
             socket.send(JSON.stringify({type: "online_count_watch"}));
-            for (const channelID of S.presenceRefs.keys())
-                socket.send(JSON.stringify({type: "presence_watch", channelId: channelID}));
+            resendPresenceWatches();
             setConnectionStatus("接続中", true);
             catchup();
 			document.dispatchEvent(new Event("poll-reconnect"));
@@ -3381,13 +3437,17 @@ realtime = function () {
 			handleTypingEvent(message);
 			return;
         }
-		if (message.type === "presence_snapshot" || message.type === "presence_unavailable") {
-			handleMentionPresence(message);
+		if (message.type === "presence_snapshot" || message.type === "presence_changed" ||
+			message.type === "presence_unavailable") {
+			handlePresence(message);
 			return;
 		}
 		if (message.type === "channels_changed") {
             closeMainMentionMenu();
             if (typeof closeThreadMention === "function") closeThreadMention();
+			// The server dropped every watch; with the pickers closed this re-watches the member list.
+			// A lost membership is answered with presence_unavailable and then unwatched by select().
+			resendPresenceWatches();
 			const selectedID = S.channel?.id, selectionToken = S.selectionToken;
 			await loadChannels();
 			// A channel picked while the list reloaded wins; re-selecting the old one would undo it.
@@ -3478,7 +3538,7 @@ realtime = function () {
         if (S.ws === socket) {
             S.ws = null;
 			for (const channelID of S.presenceRefs.keys())
-				handleMentionPresence({type: "presence_unavailable", channelId: channelID});
+				handlePresence({type: "presence_unavailable", channelId: channelID});
 			stopTyping(false);
 			S.typers.clear();
 			renderTypingStatus();
@@ -3509,10 +3569,14 @@ function renderChannelMembers() {
     for (const user of visible) {
         const name = displayName(user), row = document.createElement("div");
         row.className = "member";
-        row.innerHTML = '<span class="mini" aria-hidden="true"></span><span class="member-name"></span><span class="role"></span>';
-        row.children[0].textContent = ini(name);
+        row.dataset.userId = user.id;
+        row.innerHTML = '<span class="mini" aria-hidden="true"><span class="presence-dot"></span></span><span class="member-name"></span><span class="role"></span>';
+        row.children[0].prepend(ini(name));
         row.children[1].textContent = name;
         row.children[1].title = name;
+        const presence = document.createElement("span");
+        presence.className = "presence-label visually-hidden";
+        row.children[1].append(presence);
         const routes = user.direct ? ["個別参加"] : [];
         for (const groupID of user.viaGroups || []) routes.push(S.groups.get(groupID) || groupID);
         row.children[2].textContent = routes.join(" / ");
@@ -3523,6 +3587,7 @@ function renderChannelMembers() {
             self.textContent = "自分";
             row.append(self);
         }
+        updateMemberPresence(row);
         host.append(row);
     }
     if (!visible.length) {
@@ -3540,6 +3605,7 @@ function clearSelectedChannel() {
     if (typeof closeThread === "function") closeThread(false);
     stopTyping();
     S.channel = null;
+    syncMemberPresence();
     if (typeof updateThreadControls === "function") updateThreadControls();
     S.msgs = [];
     $("title").textContent = "チャンネルを選択";

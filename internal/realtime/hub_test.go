@@ -111,84 +111,195 @@ func TestHubRejectsUnknownUser(t *testing.T) {
 	}
 }
 
-func TestPresenceWatchTracksLastConnectionAndFiltersCandidates(t *testing.T) {
+type presenceFixture struct {
+	t      *testing.T
+	hub    *realtime.Hub
+	server *httptest.Server
+}
+
+// newPresenceHub lets alice and carol watch "general" (members alice, bob, carol);
+// "other" has only mallory as a member.
+func newPresenceHub(t *testing.T) *presenceFixture {
+	t.Helper()
 	hub := realtime.New(
 		func(r *http.Request) (string, error) { return r.Header.Get("X-User-ID"), nil },
 		func(context.Context, string, string) bool { return true },
-		func(_ context.Context, userID, channelID string) bool {
-			return userID == "alice" && channelID == "general"
-		},
+		func(context.Context, string, string) bool { return true },
 		nil,
 	)
-	hub.SetPresenceCandidates(func(_ context.Context, userID, channelID string) ([]string, error) {
-		if userID != "alice" || channelID != "general" {
+	hub.SetPresenceInterval(50 * time.Millisecond)
+	hub.SetPresenceMembers(func(_ context.Context, userID, channelID string) ([]string, error) {
+		if channelID != "general" || (userID != "alice" && userID != "carol") {
 			return nil, errors.New("forbidden")
 		}
-		return []string{"bob"}, nil
+		return []string{"alice", "bob", "carol"}, nil
 	})
 	server := httptest.NewServer(hub)
-	defer server.Close()
-	defer hub.Close()
-	dial := func(id string) *websocket.Conn {
-		t.Helper()
-		header := http.Header{"X-User-ID": []string{id}}
-		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
-		if err != nil {
-			t.Fatal(err)
+	t.Cleanup(func() {
+		server.Close()
+		hub.Close()
+	})
+	return &presenceFixture{t: t, hub: hub, server: server}
+}
+
+func (f *presenceFixture) dial(id string) *websocket.Conn {
+	f.t.Helper()
+	header := http.Header{"X-User-ID": []string{id}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(f.server.URL, "http"), header)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// presenceReader collects presence events from a connection in the background, because
+// a timed-out read leaves a gorilla/websocket connection unusable.
+type presenceReader struct {
+	conn   *websocket.Conn
+	events chan realtime.Event
+}
+
+func readPresence(conn *websocket.Conn) *presenceReader {
+	r := &presenceReader{conn: conn, events: make(chan realtime.Event, 64)}
+	go func() {
+		defer close(r.events)
+		for {
+			var event realtime.Event
+			if err := conn.ReadJSON(&event); err != nil {
+				return
+			}
+			if strings.HasPrefix(event.Type, "presence_") {
+				r.events <- event
+			}
 		}
-		return conn
+	}()
+	return r
+}
+
+func (r *presenceReader) next(t *testing.T, wait time.Duration) (realtime.Event, bool) {
+	t.Helper()
+	select {
+	case event, ok := <-r.events:
+		return event, ok
+	case <-time.After(wait):
+		return realtime.Event{}, false
 	}
-	alice := dial("alice")
-	defer alice.Close()
-	bob1 := dial("bob")
-	defer bob1.Close()
-	bob2 := dial("bob")
-	defer bob2.Close()
-	mallory := dial("mallory")
-	defer mallory.Close()
-	if err := alice.WriteJSON(realtime.Event{Type: "presence_watch", ChannelID: "secret"}); err != nil {
+}
+
+func (r *presenceReader) watch(t *testing.T, channelID string) realtime.Event {
+	t.Helper()
+	if err := r.conn.WriteJSON(realtime.Event{Type: "presence_watch", ChannelID: channelID}); err != nil {
 		t.Fatal(err)
 	}
-	var event realtime.Event
-	_ = alice.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if err := alice.ReadJSON(&event); err != nil || event.Type != "presence_unavailable" {
-		t.Fatalf("denied watch: %+v %v", event, err)
+	event, ok := r.next(t, 2*time.Second)
+	if !ok {
+		t.Fatal("no presence reply")
 	}
-	if err := alice.WriteJSON(realtime.Event{Type: "presence_watch", ChannelID: "general"}); err != nil {
-		t.Fatal(err)
+	return event
+}
+
+func joinIDs(ids []string) string { return strings.Join(ids, ",") }
+
+func TestPresenceWatchSendsSnapshotThenOnlyChanges(t *testing.T) {
+	f := newPresenceHub(t)
+	alice := readPresence(f.dial("alice"))
+	bob1 := f.dial("bob")
+	bob2 := f.dial("bob")
+	time.Sleep(150 * time.Millisecond) // let the initial connections flush
+	if event := alice.watch(t, "other"); event.Type != "presence_unavailable" {
+		t.Fatalf("denied watch: %+v", event)
 	}
-	if err := alice.ReadJSON(&event); err != nil {
-		t.Fatal(err)
+	// The snapshot excludes the watcher itself.
+	event := alice.watch(t, "general")
+	if event.Type != "presence_snapshot" || event.OnlineUserIDs == nil || joinIDs(*event.OnlineUserIDs) != "bob" {
+		t.Fatalf("snapshot: %+v", event)
 	}
-	if event.Type != "presence_snapshot" || event.OnlineUserIDs == nil || len(*event.OnlineUserIDs) != 1 || (*event.OnlineUserIDs)[0] != "bob" {
-		t.Fatalf("filtered snapshot: %+v", event)
+	// Carol connecting is sent alone, as a change rather than a new snapshot.
+	carol := readPresence(f.dial("carol"))
+	event, ok := alice.next(t, 2*time.Second)
+	if !ok || event.Type != "presence_changed" || joinIDs(event.Online) != "carol" || len(event.Offline) != 0 || event.OnlineUserIDs != nil {
+		t.Fatalf("carol online: %+v", event)
 	}
+	time.Sleep(150 * time.Millisecond)
+	if event := carol.watch(t, "general"); joinIDs(*event.OnlineUserIDs) != "alice,bob" {
+		t.Fatalf("carol snapshot: %+v", event)
+	}
+	// A remaining tab keeps Bob online: closing one tab sends nothing.
 	_ = bob1.Close()
-	// The remaining tab keeps Bob online; a new watch gets the current count.
-	if err := alice.WriteJSON(realtime.Event{Type: "presence_watch", ChannelID: "general"}); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if err := alice.ReadJSON(&event); err != nil {
-			t.Fatal(err)
-		}
-		if event.Type == "presence_snapshot" {
-			break
-		}
-	}
-	if event.OnlineUserIDs == nil || len(*event.OnlineUserIDs) != 1 {
-		t.Fatalf("remaining tab: %+v", event)
+	if event, ok := alice.next(t, 300*time.Millisecond); ok {
+		t.Fatalf("one of two tabs closed: %+v", event)
 	}
 	_ = bob2.Close()
+	event, ok = alice.next(t, 2*time.Second)
+	if !ok || event.Type != "presence_changed" || joinIDs(event.Offline) != "bob" || len(event.Online) != 0 {
+		t.Fatalf("bob offline: %+v", event)
+	}
+	// Users outside the watched channel never produce events.
+	f.dial("mallory")
+	if event, ok := alice.next(t, 300*time.Millisecond); ok {
+		t.Fatalf("unwatched user: %+v", event)
+	}
+}
+
+func TestPresenceSuppressesReconnectWithinInterval(t *testing.T) {
+	f := newPresenceHub(t)
+	f.hub.SetPresenceInterval(500 * time.Millisecond)
+	alice := readPresence(f.dial("alice"))
+	bob := f.dial("bob")
+	time.Sleep(700 * time.Millisecond) // let the initial connections flush
+	alice.watch(t, "general")
+	// Bob reloads: disconnect and reconnect inside one window.
+	_ = bob.Close()
+	time.Sleep(50 * time.Millisecond)
+	f.dial("bob")
+	if event, ok := alice.next(t, time.Second); ok {
+		t.Fatalf("reconnect within interval: %+v", event)
+	}
+	// Connect then disconnect within one window sends nothing either.
+	carol := f.dial("carol")
+	time.Sleep(50 * time.Millisecond)
+	_ = carol.Close()
+	if event, ok := alice.next(t, time.Second); ok {
+		t.Fatalf("connect and disconnect within interval: %+v", event)
+	}
+}
+
+func TestPresenceWatchDuringPendingChangeReceivesFinalState(t *testing.T) {
+	f := newPresenceHub(t)
+	f.hub.SetPresenceInterval(500 * time.Millisecond)
+	alice := readPresence(f.dial("alice"))
+	bob := f.dial("bob")
+	time.Sleep(700 * time.Millisecond) // let Bob's connection flush
+	// Bob drops, Alice's snapshot sees him offline, then he returns in the same window.
+	_ = bob.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		_ = alice.SetReadDeadline(deadline)
-		if err := alice.ReadJSON(&event); err != nil {
-			t.Fatal(err)
-		}
-		if event.Type == "presence_snapshot" && event.OnlineUserIDs != nil && len(*event.OnlineUserIDs) == 0 {
+		event := alice.watch(t, "general")
+		if joinIDs(*event.OnlineUserIDs) == "" {
 			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatal("bob did not go offline")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.dial("bob")
+	event, ok := alice.next(t, 2*time.Second)
+	if !ok || event.Type != "presence_changed" || joinIDs(event.Online) != "bob" {
+		t.Fatalf("watch taken mid-window must be corrected: %+v", event)
+	}
+}
+
+func TestPresenceWatchesResetOnChannelsChanged(t *testing.T) {
+	f := newPresenceHub(t)
+	alice := readPresence(f.dial("alice"))
+	time.Sleep(150 * time.Millisecond)
+	alice.watch(t, "general")
+	f.hub.ChannelsChanged(context.Background())
+	f.dial("bob")
+	if event, ok := alice.next(t, 500*time.Millisecond); ok {
+		t.Fatalf("watch survived channels_changed: %+v", event)
 	}
 }
 
@@ -436,4 +547,3 @@ func TestOnlineCountWatchAndConnectionStats(t *testing.T) {
 
 	waitStats(1, 1)
 }
-

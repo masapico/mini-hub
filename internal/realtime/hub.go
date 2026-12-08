@@ -14,12 +14,14 @@ import (
 )
 
 const (
-	writeWait        = 10 * time.Second
-	pongWait         = 60 * time.Second
-	pingEvery        = 45 * time.Second
-	maxInput         = 1024
-	presenceInterval    = 250 * time.Millisecond
-	onlineCountInterval = 1 * time.Second
+	writeWait = 10 * time.Second
+	pongWait  = 60 * time.Second
+	pingEvery = 45 * time.Second
+	maxInput  = 1024
+	// Presence changes are batched: a reload or a short reconnect inside one window
+	// produces no notification, and unreachable peers are only detected after pongWait anyway.
+	defaultPresenceInterval = 5 * time.Second
+	onlineCountInterval     = 1 * time.Second
 )
 
 type Event struct {
@@ -34,44 +36,57 @@ type Event struct {
 	UserID        string    `json:"userId,omitempty"`
 	TypingID      string    `json:"typingSession,omitempty"`
 	OnlineUserIDs *[]string `json:"onlineUserIds,omitempty"`
+	Online        []string  `json:"online,omitempty"`
+	Offline       []string  `json:"offline,omitempty"`
 	OnlineCount   int       `json:"onlineCount,omitempty"`
 }
 
 type AuthorizeFunc func(context.Context, string, string) bool
 type AuthenticateFunc func(*http.Request) (string, error)
-type PresenceCandidatesFunc func(context.Context, string, string) ([]string, error)
+
+// PresenceMembersFunc authorizes the watcher and returns every user whose presence it may see
+// in the channel, the watcher included. The returned slice is only read.
+type PresenceMembersFunc func(context.Context, string, string) ([]string, error)
 
 type Hub struct {
-	authenticate       AuthenticateFunc
-	authorizeRead      AuthorizeFunc
-	authorizePost      AuthorizeFunc
-	logger             *slog.Logger
-	mu                 sync.RWMutex
-	clients            map[*client]struct{}
-	upgrader           websocket.Upgrader
-	nextClientID       atomic.Uint64
-	closed             bool
-	handlers           sync.WaitGroup
-	presenceCandidates PresenceCandidatesFunc
-	online             map[string]int
-	presenceTimer      *time.Timer
-	onlineCountTimer   *time.Timer
-	presenceVersion    uint64
-	presenceChanged    map[string]struct{}
+	authenticate     AuthenticateFunc
+	authorizeRead    AuthorizeFunc
+	authorizePost    AuthorizeFunc
+	logger           *slog.Logger
+	mu               sync.RWMutex
+	clients          map[*client]struct{}
+	upgrader         websocket.Upgrader
+	nextClientID     atomic.Uint64
+	closed           bool
+	handlers         sync.WaitGroup
+	presenceMembers  PresenceMembersFunc
+	presenceInterval time.Duration
+	online           map[string]int
+	presenceTimer    *time.Timer
+	onlineCountTimer *time.Timer
+	presenceVersion  uint64
+	// presenceChanged holds, for each user whose connection count crossed zero since the
+	// last flush, whether the user was online before the first change.
+	presenceChanged map[string]bool
+	// presenceSets shares one member set per channel among all watchers; reset with presenceVersion.
+	presenceSets map[string]map[string]struct{}
 }
 
 type client struct {
-	hub                 *Hub
-	conn                *websocket.Conn
-	userID              string
-	send                chan Event
-	done                chan struct{}
-	closeOnce           sync.Once
-	typingID            string
-	typingMu            sync.Mutex
-	typingScope         typingScope
-	lastTyping          time.Time
-	watched             map[string]map[string]struct{}
+	hub         *Hub
+	conn        *websocket.Conn
+	userID      string
+	send        chan Event
+	done        chan struct{}
+	closeOnce   sync.Once
+	typingID    string
+	typingMu    sync.Mutex
+	typingScope typingScope
+	lastTyping  time.Time
+	watched     map[string]map[string]struct{}
+	// fresh marks watches whose snapshot was taken while changes were pending; the next
+	// flush sends them every touched user, since net-unchanged users may differ from the snapshot.
+	fresh               map[string]bool
 	watchingOnlineCount bool
 }
 
@@ -85,18 +100,20 @@ func New(authenticate AuthenticateFunc, authorizeRead, authorizePost AuthorizeFu
 		logger = slog.Default()
 	}
 	return &Hub{
-		authenticate:    authenticate,
-		authorizeRead:   authorizeRead,
-		authorizePost:   authorizePost,
-		logger:          logger,
-		clients:         make(map[*client]struct{}),
-		online:          make(map[string]int),
-		presenceChanged: make(map[string]struct{}),
-		upgrader:        websocket.Upgrader{HandshakeTimeout: 10 * time.Second},
+		authenticate:     authenticate,
+		authorizeRead:    authorizeRead,
+		authorizePost:    authorizePost,
+		logger:           logger,
+		clients:          make(map[*client]struct{}),
+		online:           make(map[string]int),
+		presenceInterval: defaultPresenceInterval,
+		presenceChanged:  make(map[string]bool),
+		presenceSets:     make(map[string]map[string]struct{}),
+		upgrader:         websocket.Upgrader{HandshakeTimeout: 10 * time.Second},
 	}
 }
 
-func (h *Hub) SetPresenceCandidates(fn PresenceCandidatesFunc) { h.presenceCandidates = fn }
+func (h *Hub) SetPresenceMembers(fn PresenceMembersFunc) { h.presenceMembers = fn }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.authenticate(r)
@@ -121,7 +138,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.clients[c] = struct{}{}
 	h.online[userID]++
 	if h.online[userID] == 1 {
-		h.schedulePresenceLocked(userID)
+		h.schedulePresenceLocked(userID, false)
 		h.scheduleOnlineCountLocked()
 	}
 	h.handlers.Add(1)
@@ -183,24 +200,28 @@ func (h *Hub) PollChanged(ctx context.Context, channelID, pollID string, revisio
 func (h *Hub) ChannelsChanged(_ context.Context) {
 	h.mu.Lock()
 	h.presenceVersion++
+	clear(h.presenceSets)
 	for c := range h.clients {
 		c.watched = nil
+		c.fresh = nil
 	}
 	h.mu.Unlock()
 	h.publishAll(Event{Type: "channels_changed"})
 }
 
-func (h *Hub) schedulePresenceLocked(userID string) {
-	h.presenceChanged[userID] = struct{}{}
+func (h *Hub) schedulePresenceLocked(userID string, wasOnline bool) {
+	if _, ok := h.presenceChanged[userID]; !ok {
+		h.presenceChanged[userID] = wasOnline
+	}
 	if !h.closed && h.presenceTimer == nil {
-		h.presenceTimer = time.AfterFunc(presenceInterval, h.flushPresence)
+		h.presenceTimer = time.AfterFunc(h.presenceInterval, h.flushPresence)
 	}
 }
 
-func (h *Hub) presenceSnapshotLocked(channelID string, allowed map[string]struct{}) Event {
-	ids := make([]string, 0, len(allowed))
-	for id := range allowed {
-		if h.online[id] > 0 {
+func (h *Hub) presenceSnapshotLocked(c *client, channelID string, members map[string]struct{}) Event {
+	ids := make([]string, 0)
+	for id := range members {
+		if id != c.userID && h.online[id] > 0 {
 			ids = append(ids, id)
 		}
 	}
@@ -208,6 +229,8 @@ func (h *Hub) presenceSnapshotLocked(channelID string, allowed map[string]struct
 	return Event{Type: "presence_snapshot", ChannelID: channelID, OnlineUserIDs: &ids}
 }
 
+// flushPresence sends each watcher only the users that changed state in its channels.
+// Each entry carries the user's current state, so applying it twice is harmless.
 func (h *Hub) flushPresence() {
 	h.mu.Lock()
 	h.presenceTimer = nil
@@ -215,23 +238,51 @@ func (h *Hub) flushPresence() {
 		h.mu.Unlock()
 		return
 	}
-	changed := h.presenceChanged
-	h.presenceChanged = make(map[string]struct{})
+	// net holds users whose state differs from the previous flush; all holds every touched user.
+	var netOnline, netOffline, allOnline, allOffline []string
+	for id, wasOnline := range h.presenceChanged {
+		now := h.online[id] > 0
+		if now {
+			allOnline = append(allOnline, id)
+		} else {
+			allOffline = append(allOffline, id)
+		}
+		if now != wasOnline {
+			if now {
+				netOnline = append(netOnline, id)
+			} else {
+				netOffline = append(netOffline, id)
+			}
+		}
+	}
+	clear(h.presenceChanged)
+	for _, ids := range [][]string{netOnline, netOffline, allOnline, allOffline} {
+		sort.Strings(ids)
+	}
+	filter := func(c *client, ids []string, members map[string]struct{}) []string {
+		var out []string
+		for _, id := range ids {
+			if _, ok := members[id]; ok && id != c.userID {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
 	slow := make([]*client, 0)
 	for c := range h.clients {
-		for channelID, allowed := range c.watched {
-			relevant := false
-			for id := range changed {
-				if _, ok := allowed[id]; ok {
-					relevant = true
-					break
-				}
+		fresh := c.fresh
+		c.fresh = nil
+		for channelID, members := range c.watched {
+			online, offline := netOnline, netOffline
+			if fresh[channelID] {
+				online, offline = allOnline, allOffline
 			}
-			if !relevant {
+			up, down := filter(c, online, members), filter(c, offline, members)
+			if len(up) == 0 && len(down) == 0 {
 				continue
 			}
 			select {
-			case c.send <- h.presenceSnapshotLocked(channelID, allowed):
+			case c.send <- Event{Type: "presence_changed", ChannelID: channelID, Online: up, Offline: down}:
 			default:
 				slow = append(slow, c)
 			}
@@ -341,7 +392,7 @@ func (c *client) close() {
 		c.hub.online[c.userID]--
 		if c.hub.online[c.userID] == 0 {
 			delete(c.hub.online, c.userID)
-			c.hub.schedulePresenceLocked(c.userID)
+			c.hub.schedulePresenceLocked(c.userID, true)
 			c.hub.scheduleOnlineCountLocked()
 		}
 		c.hub.mu.Unlock()
@@ -402,13 +453,13 @@ func (c *client) handleIncoming(event Event) {
 			c.close()
 		}
 	case "presence_watch":
-		if event.ChannelID == "" || c.hub.presenceCandidates == nil {
+		if event.ChannelID == "" || c.hub.presenceMembers == nil {
 			return
 		}
 		c.hub.mu.RLock()
 		version := c.hub.presenceVersion
 		c.hub.mu.RUnlock()
-		ids, err := c.hub.presenceCandidates(context.Background(), c.userID, event.ChannelID)
+		ids, err := c.hub.presenceMembers(context.Background(), c.userID, event.ChannelID)
 		if err != nil {
 			select {
 			case c.send <- Event{Type: "presence_unavailable", ChannelID: event.ChannelID}:
@@ -416,10 +467,6 @@ func (c *client) handleIncoming(event Event) {
 				c.close()
 			}
 			return
-		}
-		allowed := make(map[string]struct{}, len(ids))
-		for _, id := range ids {
-			allowed[id] = struct{}{}
 		}
 		c.hub.mu.Lock()
 		if version != c.hub.presenceVersion {
@@ -438,8 +485,22 @@ func (c *client) handleIncoming(event Event) {
 			c.hub.mu.Unlock()
 			return
 		}
-		c.watched[event.ChannelID] = allowed
-		snapshot := c.hub.presenceSnapshotLocked(event.ChannelID, allowed)
+		members := c.hub.presenceSets[event.ChannelID]
+		if members == nil {
+			members = make(map[string]struct{}, len(ids))
+			for _, id := range ids {
+				members[id] = struct{}{}
+			}
+			c.hub.presenceSets[event.ChannelID] = members
+		}
+		c.watched[event.ChannelID] = members
+		if len(c.hub.presenceChanged) > 0 {
+			if c.fresh == nil {
+				c.fresh = make(map[string]bool)
+			}
+			c.fresh[event.ChannelID] = true
+		}
+		snapshot := c.hub.presenceSnapshotLocked(c, event.ChannelID, members)
 		select {
 		case c.send <- snapshot:
 		default:
@@ -449,6 +510,7 @@ func (c *client) handleIncoming(event Event) {
 	case "presence_unwatch":
 		c.hub.mu.Lock()
 		delete(c.watched, event.ChannelID)
+		delete(c.fresh, event.ChannelID)
 		c.hub.mu.Unlock()
 	}
 }

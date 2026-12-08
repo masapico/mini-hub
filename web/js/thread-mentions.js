@@ -7,7 +7,7 @@ let threadMentionCompositionEnd = 0;
 function closeThreadMention(restoreFocus = false) {
     const picker = threadMention;
     threadMention = null;
-    if (picker?.presenceChannel) unwatchMentionPresence(picker.presenceChannel);
+    if (picker?.presenceChannel) unwatchPresence(picker.presenceChannel);
     $("threadMentionMenu").classList.add("hidden");
     $("threadMentionButton").setAttribute("aria-expanded", "false");
     $("threadAIButton").setAttribute("aria-expanded", "false");
@@ -80,7 +80,7 @@ async function refreshThreadMention(picker) {
         picker.channel = channel;
         if (picker.kind !== "ai") {
             picker.presenceChannel = channel.id;
-            watchMentionPresence(channel.id);
+            watchPresence(channel.id);
         }
     } catch (error) {
         if (threadMention !== picker || T.current !== picker.thread) return;
