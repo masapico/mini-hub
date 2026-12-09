@@ -35,6 +35,9 @@
 ### 2.3 エンドポイント
 - `POST {AI_SERVICE_BASE_URL}/v1/chat/completions`
 
+### 2.4 呼び出しユーザー
+- リクエスト本文の `user`（OpenAI Chat Completions の標準フィールド）に、呼び出したユーザーのユーザーIDを常に入れます。AIメンションでは呼び出し投稿の投稿者、AIキャンバスでは利用者のIDです。表示名・メールアドレス・チャンネルIDは入れません。
+
 ---
 
 ## 3. メッセージ構造仕様（Content Parts）
@@ -73,6 +76,7 @@
 {
   "model": "local-model",
   "stream": false,
+  "user": "yamada_t",
   "messages": [
     {
       "role": "system",
@@ -102,6 +106,7 @@
 {
   "model": "local-model",
   "stream": false,
+  "user": "sato_h",
   "messages": [
     {
       "role": "system",

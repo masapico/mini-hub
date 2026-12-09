@@ -349,6 +349,8 @@ type aiRequest struct {
 	Temperature *float64           `json:"temperature,omitempty"`
 	TopP        *float64           `json:"top_p,omitempty"`
 	MaxTokens   *int               `json:"max_tokens,omitempty"`
+	// User is the calling user's ID so the AI backend can attribute usage.
+	User        string             `json:"user,omitempty"`
 }
 
 var errAIContextLimit = errors.New("AI context limit exceeded")
@@ -371,6 +373,7 @@ func (s *Service) aiPayload(ctx context.Context, j aiJob) ([]byte, error) {
 		Temperature: j.account.Temperature,
 		TopP:        j.account.TopP,
 		MaxTokens:   j.account.MaxTokens,
+		User:        j.author,
 	}
 	if strings.TrimSpace(j.account.SystemPrompt) != "" {
 		p.Messages = append(p.Messages, aiContextMessage{Role: "system", Content: j.account.SystemPrompt})
@@ -958,6 +961,7 @@ func (s *Service) DirectAICall(ctx context.Context, userID string, req domain.AI
 		Temperature: target.Temperature,
 		TopP:        target.TopP,
 		MaxTokens:   target.MaxTokens,
+		User:        userID,
 	}
 	if strings.TrimSpace(target.SystemPrompt) != "" {
 		p.Messages = append(p.Messages, aiContextMessage{Role: "system", Content: target.SystemPrompt})

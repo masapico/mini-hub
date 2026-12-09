@@ -67,11 +67,14 @@ AI連携リクエスト送信時、トリガーメッセージ（呼び出し投
 
 設定した`url`へ`Content-Type: application/json`、`Accept: application/json`と依頼IDを示す`X-MiniHub-Request-ID`を設定してPOSTします。ストリーミングは使いません。
 
+リクエスト本文の`user`（OpenAI Chat Completionsの標準フィールド）には、呼び出したユーザーのユーザーIDを常に入れます。AIメンションでは呼び出し投稿の投稿者、AIキャンバスでは利用者のIDです。AIバックエンド側で利用者別の記録や集計に使えます。表示名・メールアドレス・チャンネルIDは`user`に入れません。
+
 #### 添付ファイルなしの場合の例
 ```json
 {
   "model": "local-model",
   "stream": false,
+  "user": "alice",
   "temperature": 0.7,
   "top_p": 0.9,
   "max_tokens": 2048,
@@ -94,6 +97,7 @@ AI連携リクエスト送信時、トリガーメッセージ（呼び出し投
 {
   "model": "local-model",
   "stream": false,
+  "user": "alice",
   "messages": [
     {
       "role": "system",

@@ -59,6 +59,7 @@ func TestAIPayloadWithAttachmentAndTimestamp(t *testing.T) {
 
 	var req struct {
 		Model    string `json:"model"`
+		User     string `json:"user"`
 		Messages []struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
@@ -68,6 +69,9 @@ func TestAIPayloadWithAttachmentAndTimestamp(t *testing.T) {
 		t.Fatalf("unmarshal payload failed: %v", err)
 	}
 
+	if req.User != user {
+		t.Fatalf("expected request user %q, got %q", user, req.User)
+	}
 	if len(req.Messages) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(req.Messages))
 	}
@@ -437,12 +441,15 @@ func TestDirectAICallSlidingWindow(t *testing.T) {
 	s, ctx, user, _ := setupTestService(t)
 
 	var receivedMessages []map[string]any
+	var receivedUser string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			User     string           `json:"user"`
 			Messages []map[string]any `json:"messages"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		receivedMessages = req.Messages
+		receivedUser = req.User
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -495,6 +502,9 @@ func TestDirectAICallSlidingWindow(t *testing.T) {
 		t.Fatalf("unexpected reply: %s", resp.Reply)
 	}
 
+	if receivedUser != user {
+		t.Fatalf("expected request user %q, got %q", user, receivedUser)
+	}
 	if len(receivedMessages) != 10 {
 		t.Fatalf("expected 10 messages received by LLM, got %d", len(receivedMessages))
 	}
