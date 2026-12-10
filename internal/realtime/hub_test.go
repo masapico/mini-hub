@@ -44,6 +44,7 @@ func TestHubPublishesOnlyAuthorizedEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	waitConnections(t, hub, 1)
 
 	hub.NewMessage(context.Background(), "secret", 1)
 	hub.NewMessage(context.Background(), "general", 42)
@@ -86,6 +87,24 @@ func TestHubPublishesOnlyAuthorizedEvents(t *testing.T) {
 	}
 	if event.Type != "channels_changed" || event.ChannelID != "" {
 		t.Fatalf("unexpected channels event: %#v", event)
+	}
+}
+
+// waitConnections waits until the hub has registered conns connections. The hub
+// registers a connection after the handshake response, so Dial can return first
+// and an event published in between would have no recipient.
+func waitConnections(t *testing.T, hub *realtime.Hub, conns int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, n := hub.ConnectionStats()
+		if n == conns {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected %d connections, got %d", conns, n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -339,6 +358,7 @@ func TestHubRelaysTypingForAuthorizedPoster(t *testing.T) {
 	defer bob.Close()
 	charlie := dial("charlie")
 	defer charlie.Close()
+	waitConnections(t, hub, 3)
 
 	if err := alice.WriteJSON(realtime.Event{Type: "typing_start", ChannelID: "general", ThreadRootSeq: 42, UserID: "mallory"}); err != nil {
 		t.Fatal(err)
@@ -445,6 +465,7 @@ func TestCommittedHTTPMessageProducesRealtimeEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	waitConnections(t, hub, 1)
 	body, _ := json.Marshal(map[string]string{"text": "hello"})
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/channels/general/messages", bytes.NewReader(body))
 	if err != nil {
