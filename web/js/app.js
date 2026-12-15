@@ -2138,15 +2138,23 @@ function openChannelInfo(then) {
     bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show();
 }
 
-// Scrolls only the panel body. scrollIntoView would also scroll the overflow:hidden
-// ancestors (.right, .app), pushing the panel header and the page layout off screen.
-function revealInChannelInfo(element, block = "nearest") {
-    const body = channelInfoPanel.querySelector(".channel-info-body"),
-        view = body.getBoundingClientRect(),
+// Scrolls host alone to bring element into view. scrollIntoView would also scroll the
+// overflow:hidden ancestors (.right, .app) whenever host cannot reach the position by
+// itself, pushing the header and the panel's close button off screen.
+function scrollWithin(host, element, block = "nearest", behavior = "auto") {
+    const view = host.getBoundingClientRect(),
         target = element.getBoundingClientRect();
-    if (block === "start") body.scrollTop += target.top - view.top;
-    else if (target.top < view.top) body.scrollTop -= view.top - target.top;
-    else if (target.bottom > view.bottom) body.scrollTop += Math.min(target.bottom - view.bottom, target.top - view.top);
+    let delta = 0;
+    if (block === "start") delta = target.top - view.top;
+    else if (block === "end") delta = target.bottom - view.bottom;
+    else if (block === "center") delta = (target.top + target.bottom) / 2 - (view.top + view.bottom) / 2;
+    else if (target.top < view.top) delta = target.top - view.top;
+    else if (target.bottom > view.bottom) delta = Math.min(target.bottom - view.bottom, target.top - view.top);
+    if (delta) host.scrollTo({ top: host.scrollTop + delta, behavior });
+}
+
+function revealInChannelInfo(element, block = "nearest") {
+    scrollWithin(channelInfoPanel.querySelector(".channel-info-body"), element, block);
 }
 
 channelInfoToggle.onclick = () => {
@@ -2919,7 +2927,7 @@ function focusMessage(seq, channelID, highlight = false, block = "end") {
         const target = host.querySelector(selector);
         if (!target) return false;
         target.focus({ preventScroll: true });
-        target.scrollIntoView({ behavior: "smooth", block });
+        scrollWithin(host, target, block, "smooth");
         if (highlight) highlightMessage(target, seq, channelID);
         return true;
     };

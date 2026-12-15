@@ -48,11 +48,19 @@ try{
  assert.equal(await run("document.querySelector('.poll-card').textContent.includes('総選択数 2票')"),true);
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelector('.poll-vote-form button').click()");await wait("document.querySelector('.poll-card').textContent.includes('総選択数 1票')");
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelectorAll('.poll-card .poll-choice input')[0].focus()");const pollID=await run("S.msgs.find(m=>m.pollRef).pollRef.id");const vote=await fetch(base+'/api/polls/'+pollID+'/vote',{method:'PUT',headers:{Cookie:bob.cookie,'X-CSRF-Token':bob.csrf,'Content-Type':'application/json'},body:JSON.stringify({revision:0,optionIds:['o1']})});assert.equal(vote.ok,true,await vote.text());await wait("document.querySelector('.poll-card')?.textContent.includes('回答者 2人')");assert.equal(await run("document.querySelectorAll('.poll-card .poll-choice input')[0].checked && document.activeElement===document.querySelectorAll('.poll-card .poll-choice input')[0]"),true);
+ // Jumping from the channel info must scroll only the message list: the page layout and the panel header stay put.
+ const layoutOK="(()=>{const app=document.querySelector('.app'),p=$('channelInfoPanel'),r=p.getBoundingClientRect(),c=$('channelInfoClose').getBoundingClientRect(),t=$('title').getBoundingClientRect();const shifted=[];for(let n=$('messages').parentElement;n;n=n.parentElement)if(n.scrollTop)shifted.push((n.className||n.tagName)+':'+n.scrollTop);return {ok:!shifted.length&&app.scrollTop===0&&p.scrollTop===0&&document.scrollingElement.scrollTop===0&&r.top===0&&Math.round(r.bottom)===innerHeight&&Math.round(r.right)===innerWidth&&c.top>=0&&c.bottom<=innerHeight&&t.top>=0,appScroll:app.scrollTop,shifted,panelScroll:p.scrollTop,rect:[r.top,r.bottom,r.left,r.right],close:[c.top,c.bottom]}})()";
+ const checkLayout=async label=>{await pause(150);const l=await run(layoutOK);assert.equal(l.ok,true,label+': '+JSON.stringify(l))};
+ const panelHidden="getComputedStyle($('channelInfoPanel')).display==='none'";
  // The channel info list jumps to the announcement in the message list instead of opening a cramped card.
  const announcementSeq=await run("S.msgs.find(m=>m.pollRef).seq");
  await wait("document.querySelector('#activePolls .poll-side-item')");
+ // Headless Chrome does not reproduce the smooth-scroll shift, so record every scrollIntoView: any call may move .app.
+ await run("window.__scrollIntoViewCalls=0;const original=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(...args){window.__scrollIntoViewCalls++;return original.apply(this,args)}");
  await run("document.querySelector('#activePolls .poll-side-item').click()");
  await wait(`document.querySelector('#messages .message[data-seq="${announcementSeq}"]')?.classList.contains('notification-target')`);
+ await pause(600);await checkLayout('jump to loaded poll');
+ assert.equal(await run("window.__scrollIntoViewCalls"),0,'jump to loaded poll must scroll only the message list');
  assert.equal(await run("!document.querySelector('#activePolls .poll-card') && !document.querySelector('#activePolls .poll-side-item').hasAttribute('aria-expanded')"),true,'poll card must not open in the channel info panel');
  const pollHost="document.querySelector('#messages .poll-card-host[data-poll-id]')";
  await run(`${pollHost}.querySelector('.poll-vote-form button').click()`);
@@ -103,12 +111,14 @@ try{
  for(let i=0;i<120;i++)await api('/api/channels/general/messages','POST',{text:'履歴 '+i});
  await run("select('other')");await wait("S.channel?.id==='other'");
  await run("select('general')");await wait(`S.channel?.id==='general' && S.msgs.length>0 && !S.msgs.some(m=>m.seq===${announcementSeq}) && document.querySelector('#activePolls .poll-side-item')`);
- await run("document.querySelector('#activePolls .poll-side-item').click()");
+ await run("$('headerPollChip').click()");await pause(300); // the reported path: header poll button, then the list item
+ await run("window.__scrollIntoViewCalls=0;document.querySelector('#activePolls .poll-side-item').click()");
  await wait(`(()=>{const m=document.querySelector('#messages .message[data-seq="${announcementSeq}"]'),r=m?.getBoundingClientRect(),v=$('messages').getBoundingClientRect();return m?.classList.contains('notification-target')&&r.top<v.bottom&&r.bottom>v.top})()`);
+ await pause(600);await checkLayout('jump to older poll');
+ assert.equal(await run("window.__scrollIntoViewCalls"),0,'jump to older poll must scroll only the message list');
+ await run("$('channelInfoClose').click()");assert.equal(await run(panelHidden),true,'channel info must close after a jump');
+ await run("$('channelInfoToggle').click()");await checkLayout('reopen after jump');
  // The header poll and member buttons reveal the channel info column without scrolling the page layout.
- const layoutOK="(()=>{const app=document.querySelector('.app'),p=$('channelInfoPanel'),r=p.getBoundingClientRect(),c=$('channelInfoClose').getBoundingClientRect(),t=$('title').getBoundingClientRect();return {ok:app.scrollTop===0&&p.scrollTop===0&&document.scrollingElement.scrollTop===0&&r.top===0&&Math.round(r.bottom)===innerHeight&&Math.round(r.right)===innerWidth&&c.top>=0&&c.bottom<=innerHeight&&t.top>=0,appScroll:app.scrollTop,panelScroll:p.scrollTop,rect:[r.top,r.bottom,r.left,r.right],close:[c.top,c.bottom]}})()";
- const checkLayout=async label=>{await pause(150);const l=await run(layoutOK);assert.equal(l.ok,true,label+': '+JSON.stringify(l))};
- const panelHidden="getComputedStyle($('channelInfoPanel')).display==='none'";
  await wait("!$('headerPollChip').classList.contains('hidden')");
  await run("$('headerPollChip').click()");await checkLayout('poll chip');
  assert.equal(await run("$('activePolls').contains(document.activeElement)"),true);

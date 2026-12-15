@@ -410,7 +410,7 @@ function renderThread(t, focusSeq = null, keepScroll = true) {
     $("threadReadAll").disabled = !t.summary.latestSeq || t.reading;
     if (focusSeq) {
         const target=$("threadReplies").querySelector(`[data-seq="${focusSeq}"]`);
-        if (target) { target.classList.add("notification-target"); target.scrollIntoView({block:"center"}); target.focus({preventScroll:true}); }
+        if (target) { target.classList.add("notification-target"); scrollWithin($("threadMessages"), target, "center"); target.focus({preventScroll:true}); }
     } else if (keepScroll) scroll.scrollTop=previous;
     updateThreadControls(); scheduleThreadRead(t);
 }
