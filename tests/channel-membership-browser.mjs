@@ -111,6 +111,15 @@ try {
     assert.equal((await api(bob, '/api/channels/general/read')).unreadCount, 0);
     // After joining, leaving moves into the channel menu (…) and the join button is hidden.
     assert.equal(await run("getComputedStyle($('join')).display === 'none' && !$('channelMenu').classList.contains('hidden') && $('leaveChannel').textContent.trim() === 'チャンネルを退出' && !$('leaveChannel').disabled"), true);
+    // The sidebar status line "● 接続中 | N users" shares one baseline.
+    await wait("$('status').classList.contains('connected') && !$('onlineUsersBadge').classList.contains('hidden')");
+    const statusLine = await run(`(() => {
+        const box = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+        const parts = [$('status'), document.querySelector('#onlineUsersBadge .status-divider'), $('onlineUsersCount')].map(box);
+        const bottoms = parts.map(r => r.bottom), sizes = [$('status'), $('onlineUsersCount')].map(e => getComputedStyle(e).fontSize);
+        return {bottoms, sizes, marginTop: getComputedStyle($('status')).marginTop};
+    })()`);
+    assert.equal(Math.max(...statusLine.bottoms) - Math.min(...statusLine.bottoms) <= 1 && statusLine.sizes[0] === statusLine.sizes[1] && statusLine.marginTop === '0px', true, JSON.stringify(statusLine));
     await api(admin, '/api/channels/general/messages', 'POST', {text: '参加後の投稿'});
     await wait("S.unread.get('general') === 1");
     assert.equal(await run("document.querySelector('.channel .tc-badge')?.textContent === '1'"), true);

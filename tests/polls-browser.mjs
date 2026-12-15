@@ -85,6 +85,27 @@ try{
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.x,y:box.y});
  await wait(`getComputedStyle(${namedCard}.querySelector('.poll-voters-tooltip')).display==='grid'`);
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+ // The header poll and member buttons reveal the channel info column without scrolling the page layout.
+ const layoutOK="(()=>{const app=document.querySelector('.app'),p=$('channelInfoPanel'),r=p.getBoundingClientRect(),c=$('channelInfoClose').getBoundingClientRect(),t=$('title').getBoundingClientRect();return {ok:app.scrollTop===0&&p.scrollTop===0&&document.scrollingElement.scrollTop===0&&r.top===0&&Math.round(r.bottom)===innerHeight&&Math.round(r.right)===innerWidth&&c.top>=0&&c.bottom<=innerHeight&&t.top>=0,appScroll:app.scrollTop,panelScroll:p.scrollTop,rect:[r.top,r.bottom,r.left,r.right],close:[c.top,c.bottom]}})()";
+ const checkLayout=async label=>{await pause(150);const l=await run(layoutOK);assert.equal(l.ok,true,label+': '+JSON.stringify(l))};
+ const panelHidden="getComputedStyle($('channelInfoPanel')).display==='none'";
+ await wait("!$('headerPollChip').classList.contains('hidden')");
+ await run("$('headerPollChip').click()");await checkLayout('poll chip');
+ assert.equal(await run("$('activePolls').contains(document.activeElement)"),true);
+ await run("$('channelInfoClose').click()");assert.equal(await run(panelHidden),true);
+ await run("$('headerPollChip').click()");await checkLayout('poll chip after collapse');
+ await run("$('headerMemberChip').click()");await checkLayout('member chip');
+ assert.equal(await run("document.activeElement===$('memberSearch')"),true);
+ // The AI canvas shares the right column: the header buttons close it instead of pushing the panel off screen.
+ const openCanvas="$('aiCanvasPanel').classList.remove('hidden');document.querySelector('.app').classList.add('canvas-open')";
+ await run(openCanvas);assert.equal(await run(panelHidden),true);
+ await run("$('headerPollChip').click()");await checkLayout('poll chip with canvas');
+ assert.equal(await run("$('aiCanvasPanel').classList.contains('hidden') && !document.querySelector('.app').classList.contains('canvas-open')"),true);
+ await run(openCanvas);await run("$('headerMemberChip').click()");await checkLayout('member chip with canvas');
+ await run(openCanvas);await run("$('channelInfoToggle').click()");await checkLayout('channel info toggle with canvas');
+ assert.equal(await run("$('aiCanvasPanel').classList.contains('hidden') && $('channelInfoToggle').getAttribute('aria-expanded')==='true'"),true);
+ await run("$('channelInfoToggle').click()");assert.equal(await run(panelHidden),true);
+ await run("$('channelInfoToggle').click()");await checkLayout('channel info toggle');
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});assert.equal(await run("document.querySelector('.poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
  await run("$('channelInfoToggle').click()");await wait("$('channelInfoPanel').classList.contains('show')");
  await run("document.querySelector('#activePolls .poll-side-item').click()");await wait("document.querySelector('#activePolls .poll-card')");

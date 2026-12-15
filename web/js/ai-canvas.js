@@ -907,6 +907,9 @@
         toggleCanvas(false);
         renderAllMessages();
     };
+    window.closeAICanvas = () => {
+        if (State.open || !$("aiCanvasPanel")?.classList.contains("hidden")) toggleCanvas(false);
+    };
 
     // Backward compatibility aliases
     window.updateAIWhiteboardAccounts = window.updateAICanvasAccounts;

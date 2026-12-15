@@ -2129,6 +2129,7 @@ function syncChannelInfoViewport() {
 // then() once its contents are visible.
 function openChannelInfo(then) {
     if (typeof closeThread === "function") closeThread(false);
+    window.closeAICanvas?.();
     if (desktopChannelInfo.matches) {
         if (S.channelInfoCollapsed) setDesktopChannelInfoCollapsed(false);
         then?.();
@@ -2143,8 +2144,24 @@ function openChannelInfo(then) {
     bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show();
 }
 
+// Scrolls only the panel body. scrollIntoView would also scroll the overflow:hidden
+// ancestors (.right, .app), pushing the panel header and the page layout off screen.
+function revealInChannelInfo(element, block = "nearest") {
+    const body = channelInfoPanel.querySelector(".channel-info-body"),
+        view = body.getBoundingClientRect(),
+        target = element.getBoundingClientRect();
+    if (block === "start") body.scrollTop += target.top - view.top;
+    else if (target.top < view.top) body.scrollTop -= view.top - target.top;
+    else if (target.bottom > view.bottom) body.scrollTop += Math.min(target.bottom - view.bottom, target.top - view.top);
+}
+
 channelInfoToggle.onclick = () => {
     if (desktopChannelInfo.matches) {
+        // A thread or the AI canvas holds the right column: show the channel info in its place.
+        if (appShell.classList.contains("thread-open") || appShell.classList.contains("canvas-open")) {
+            openChannelInfo();
+            return;
+        }
         setDesktopChannelInfoCollapsed(!S.channelInfoCollapsed);
         return;
     }
@@ -2152,12 +2169,12 @@ channelInfoToggle.onclick = () => {
 };
 $("headerMemberChip").onclick = () => openChannelInfo(() => {
     const search = $("memberSearch");
-    search.scrollIntoView({block: "nearest"});
-    search.focus();
+    revealInChannelInfo(search);
+    search.focus({preventScroll: true});
 });
 $("headerPollChip").onclick = () => openChannelInfo(() => {
     const polls = $("activePolls");
-    polls.closest(".right-section").scrollIntoView({block: "start"});
+    revealInChannelInfo(polls.closest(".right-section"), "start");
     (polls.querySelector("button") || polls).focus({preventScroll: true});
 });
 $("channelInfoClose").onclick = () => {

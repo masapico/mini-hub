@@ -1014,13 +1014,19 @@ body {
 }
 .profile-status-line {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 0;
     font-size: 0.8125rem;
     line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+/* "● 接続中 | N users" shares one size and baseline. #status carries .muted, whose
+   DADS rule adds a top margin that would push only the first word down. */
+.profile-status-line .connection-status {
+    margin-top: 0;
+    font-size: 0.75rem;
 }
 .status-divider {
     color: #cbd5e1;
@@ -1031,7 +1037,7 @@ body {
 }
 .online-users-badge {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     white-space: nowrap;
     font-size: 0.75rem;
     color: var(--muted, #64748b);

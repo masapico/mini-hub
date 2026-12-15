@@ -956,6 +956,8 @@
 }
 .app.canvas-open { grid-template-columns: 248px minmax(280px, 1fr) min(var(--canvas-width), max(320px, calc(100vw - 248px - 280px))); }
 .ai-canvas-panel { grid-column: 3; grid-row: 1; }
+/* The canvas takes the channel info column, as an open thread does. */
+.app.canvas-open > .right { display: none; }
 .ai-canvas-messages { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; background: var(--bg, #f8fafc); }
 .ai-canvas-msg { display: flex; flex-direction: column; align-items: stretch; font-size: var(--fs-md); line-height: 1.65; word-break: break-word; transition: box-shadow .15s ease; }
 .ai-canvas-msg.user { align-self: flex-end; align-items: stretch; text-align: left; max-width: 85%; padding: 10px 14px; background: #eff6ff; color: #1e3a8a; border: 1px solid #bfdbfe; border-radius: 14px 14px 3px 14px; box-shadow: 0 1px 2px rgba(30, 58, 138, 0.05); }
@@ -1043,7 +1045,6 @@
    `.thread-panel { position: relative }`, which would otherwise win over these rules. */
 @media(max-width: 1280px) {
   .app.canvas-open { grid-template-columns: 248px minmax(0, 1fr); }
-  .app.canvas-open > .right { display: none; }
   .app .ai-canvas-panel {
     position: fixed;
     inset: 0 0 0 auto;
