@@ -735,7 +735,8 @@ func TestMentionNavigationTemporarilyHighlightsTargetMessage(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
 	script := request(t, handler, "/js/app.js").Body.String()
 	for _, expected := range []string{
-		`focusMessage(mention.message.seq, mention.channelId, true)`,
+		`showChannelMessage(mention.channelId, mention.message.seq)`,
+		`focusMessage(seq, channelID, true, block)`,
 		`S.highlightedMessage = { channelID, seq };`,
 		`setTimeout(clearMessageHighlight, 3000)`,
 		`messageIsHighlighted(S.channel?.id, m.seq)`,

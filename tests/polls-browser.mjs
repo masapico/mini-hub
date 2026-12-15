@@ -48,25 +48,28 @@ try{
  assert.equal(await run("document.querySelector('.poll-card').textContent.includes('総選択数 2票')"),true);
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelector('.poll-vote-form button').click()");await wait("document.querySelector('.poll-card').textContent.includes('総選択数 1票')");
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelectorAll('.poll-card .poll-choice input')[0].focus()");const pollID=await run("S.msgs.find(m=>m.pollRef).pollRef.id");const vote=await fetch(base+'/api/polls/'+pollID+'/vote',{method:'PUT',headers:{Cookie:bob.cookie,'X-CSRF-Token':bob.csrf,'Content-Type':'application/json'},body:JSON.stringify({revision:0,optionIds:['o1']})});assert.equal(vote.ok,true,await vote.text());await wait("document.querySelector('.poll-card')?.textContent.includes('回答者 2人')");assert.equal(await run("document.querySelectorAll('.poll-card .poll-choice input')[0].checked && document.activeElement===document.querySelectorAll('.poll-card .poll-choice input')[0]"),true);
+ // The channel info list jumps to the announcement in the message list instead of opening a cramped card.
+ const announcementSeq=await run("S.msgs.find(m=>m.pollRef).seq");
  await wait("document.querySelector('#activePolls .poll-side-item')");
  await run("document.querySelector('#activePolls .poll-side-item').click()");
- await wait("document.querySelector('#activePolls .poll-card') && document.querySelector('#activePolls .poll-side-item').getAttribute('aria-expanded')==='true'");
- await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click();document.querySelector('#activePolls .poll-vote-form button').click()");
- await wait("document.querySelector('#activePolls .poll-vote-form')?.dataset.saved==='[\"o1\",\"o2\"]' && !document.querySelector('#activePolls .poll-vote-form button')?.disabled");
+ await wait(`document.querySelector('#messages .message[data-seq="${announcementSeq}"]')?.classList.contains('notification-target')`);
+ assert.equal(await run("!document.querySelector('#activePolls .poll-card') && !document.querySelector('#activePolls .poll-side-item').hasAttribute('aria-expanded')"),true,'poll card must not open in the channel info panel');
+ const pollHost="document.querySelector('#messages .poll-card-host[data-poll-id]')";
+ await run(`${pollHost}.querySelector('.poll-vote-form button').click()`);
+ await wait(`${pollHost}.querySelector('.poll-vote-form')?.dataset.saved==='["o1","o2"]' && !${pollHost}.querySelector('.poll-vote-form button')?.disabled`);
  // A refresh already in flight must not discard a choice changed while it waits for the API.
- await run(`(()=>{const host=document.querySelector('#activePolls .poll-card-host'),original=api;window.__pollRefreshPending=true;window.__pollGate=new Promise(r=>window.__releasePoll=r);api=async(...args)=>{const result=await original(...args);if(String(args[0]).startsWith('/api/polls/')&&!args[1]){api=original;await window.__pollGate}return result};host.querySelector('.poll-vote-form').dataset.stale='1';pollRenderCard(host,host.dataset.pollId).finally(()=>{window.__pollRefreshPending=false})})()`);
- await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click();window.__releasePoll()");
- await wait("!window.__pollRefreshPending && !document.querySelector('#activePolls .poll-vote-form').dataset.stale");
- assert.equal(await run("!document.querySelectorAll('#activePolls .poll-vote-form input')[0].checked && document.querySelectorAll('#activePolls .poll-vote-form input')[1].checked"),true,'in-flight refresh discarded the changed choice');
- await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click()"); // back to the saved choice
- await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click()");
+ await run(`(()=>{const host=${pollHost},original=api;window.__pollRefreshPending=true;window.__pollGate=new Promise(r=>window.__releasePoll=r);api=async(...args)=>{const result=await original(...args);if(String(args[0]).startsWith('/api/polls/')&&!args[1]){api=original;await window.__pollGate}return result};host.querySelector('.poll-vote-form').dataset.stale='1';pollRenderCard(host,host.dataset.pollId).finally(()=>{window.__pollRefreshPending=false})})()`);
+ await run(`${pollHost}.querySelectorAll('.poll-vote-form input')[0].click();window.__releasePoll()`);
+ await wait(`!window.__pollRefreshPending && !${pollHost}.querySelector('.poll-vote-form').dataset.stale`);
+ assert.equal(await run(`!${pollHost}.querySelectorAll('.poll-vote-form input')[0].checked && ${pollHost}.querySelectorAll('.poll-vote-form input')[1].checked`),true,'in-flight refresh discarded the changed choice');
+ await run(`${pollHost}.querySelectorAll('.poll-vote-form input')[0].click()`); // back to the saved choice
+ await run(`${pollHost}.querySelectorAll('.poll-vote-form input')[0].click()`);
  await run("window.pollChannelSelected()");
- await wait("document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='true' && !document.querySelectorAll('#activePolls .poll-vote-form input')[0].checked");
  await run("document.dispatchEvent(new Event('poll-reconnect'))");
- await wait("document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='true' && document.querySelector('#activePolls .poll-card')");
+ await wait(`document.querySelector('#activePolls .poll-side-item') && ${pollHost}.querySelector('.poll-card') && !${pollHost}.querySelectorAll('.poll-vote-form input')[0].checked`);
  await api('/api/channels','POST',{id:'other',name:'別チャンネル',type:'public'});await wait("S.channels.length===2");
  await run("select('other')");await wait("S.channel?.id==='other' && $('activePolls').textContent.includes('受付中のアンケートはありません')");
- await run("select('general')");await wait("S.channel?.id==='general' && document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='false'");
+ await run("select('general')");await wait("S.channel?.id==='general' && document.querySelector('#activePolls .poll-side-item')");
  await wait("document.querySelector('.poll-card')");
  // Named poll: voters stay hidden until the vote count is hovered or focused.
  await run("$('createPoll').click();$('pollQuestion').value='記名の質問';document.querySelectorAll('#pollOptions input')[0].value='はい';document.querySelectorAll('#pollOptions input')[1].value='いいえ';$('pollShowVoters').checked=true;$('pollForm').requestSubmit()");
@@ -96,6 +99,12 @@ try{
  const namedPoll=await api('/api/polls/'+namedID);await api('/api/polls/'+namedID+'/close','POST',{revision:namedPoll.poll.revision});
  await wait(`${namedCard}.querySelector('.poll-status')?.textContent==='終了'`);
  assert.equal(await run(`(()=>{const c=${namedCard},rows=c.querySelectorAll('.poll-option');return !c.querySelector('.poll-vote-form input')&&!c.querySelector('.poll-vote-form button')&&rows.length===2&&!rows[0].classList.contains('poll-choice-mine')&&rows[1].classList.contains('poll-choice-mine')&&rows[1].querySelector('.poll-mine-mark')?.getAttribute('aria-label')==='あなたの回答'})()`),true,'closed poll must show results only');
+ // An announcement outside the loaded history is loaded around its seq before the jump.
+ for(let i=0;i<120;i++)await api('/api/channels/general/messages','POST',{text:'履歴 '+i});
+ await run("select('other')");await wait("S.channel?.id==='other'");
+ await run("select('general')");await wait(`S.channel?.id==='general' && S.msgs.length>0 && !S.msgs.some(m=>m.seq===${announcementSeq}) && document.querySelector('#activePolls .poll-side-item')`);
+ await run("document.querySelector('#activePolls .poll-side-item').click()");
+ await wait(`(()=>{const m=document.querySelector('#messages .message[data-seq="${announcementSeq}"]'),r=m?.getBoundingClientRect(),v=$('messages').getBoundingClientRect();return m?.classList.contains('notification-target')&&r.top<v.bottom&&r.bottom>v.top})()`);
  // The header poll and member buttons reveal the channel info column without scrolling the page layout.
  const layoutOK="(()=>{const app=document.querySelector('.app'),p=$('channelInfoPanel'),r=p.getBoundingClientRect(),c=$('channelInfoClose').getBoundingClientRect(),t=$('title').getBoundingClientRect();return {ok:app.scrollTop===0&&p.scrollTop===0&&document.scrollingElement.scrollTop===0&&r.top===0&&Math.round(r.bottom)===innerHeight&&Math.round(r.right)===innerWidth&&c.top>=0&&c.bottom<=innerHeight&&t.top>=0,appScroll:app.scrollTop,panelScroll:p.scrollTop,rect:[r.top,r.bottom,r.left,r.right],close:[c.top,c.bottom]}})()";
  const checkLayout=async label=>{await pause(150);const l=await run(layoutOK);assert.equal(l.ok,true,label+': '+JSON.stringify(l))};
@@ -119,7 +128,7 @@ try{
  await run("$('channelInfoToggle').click()");await checkLayout('channel info toggle');
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});assert.equal(await run("document.querySelector('.poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
  await run("$('channelInfoToggle').click()");await wait("$('channelInfoPanel').classList.contains('show')");
- await run("document.querySelector('#activePolls .poll-side-item').click()");await wait("document.querySelector('#activePolls .poll-card')");
- assert.equal(await run("document.querySelector('#activePolls .poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
- assert.equal(errors.length,0,JSON.stringify(errors));await wait("!$('pollModal').classList.contains('show') && !document.querySelector('.modal-backdrop')");const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(temp,'poll-mobile.png'),Buffer.from(shot.result.data,'base64'));console.log('PASS: poll create, answer, change, anonymous and named results, author unread state, navigation, mobile layout');console.log('Screenshot: '+path.join(temp,'poll-mobile.png'));
+ await run("document.querySelector('#activePolls .poll-side-item').click()");await wait(`!$('channelInfoPanel').classList.contains('show') && document.querySelector('#messages .message[data-seq="${announcementSeq}"]')?.classList.contains('notification-target')`);
+ assert.equal(await run(`document.querySelector('#messages .message[data-seq="${announcementSeq}"] .poll-card').getBoundingClientRect().width <= window.innerWidth`),true);
+ assert.equal(errors.length,0,JSON.stringify(errors));await wait("!$('pollModal').classList.contains('show') && !document.querySelector('.modal-backdrop')");const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(temp,'poll-mobile.png'),Buffer.from(shot.result.data,'base64'));console.log('PASS: poll create, answer, change, anonymous and named results, author unread state, jump from channel info, mobile layout');console.log('Screenshot: '+path.join(temp,'poll-mobile.png'));
 }finally{cdp?.close();chrome?.kill();app.kill();}

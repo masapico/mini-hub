@@ -140,7 +140,7 @@ Remove-Item Env:THREAD_CONNECTION_PROFILE,Env:THREAD_MIXED_PROFILE
 
 ## アンケート
 
-`polls-browser.mjs` は一時データの実サーバーとChromeで、アンケートの作成、回答変更、匿名集計、記名式の回答者ツールチップ（hover／focus）、作成者の未読が増えないこと、予定調整の導線がないこと、チャンネル情報内でのアンケート、スマートフォン幅を検証します。
+`polls-browser.mjs` は一時データの実サーバーとChromeで、アンケートの作成、回答変更、匿名集計、記名式の回答者ツールチップ（hover／focus）、作成者の未読が増えないこと、予定調整の導線がないこと、チャンネル情報からアンケートへの移動（読み込み範囲外の過去の投稿を含む）、スマートフォン幅を検証します。
 
 ```bash
 go build -o /private/tmp/minihub-polls-browser ./cmd/minihub

@@ -1,7 +1,7 @@
 (() => {
 const createModal=bootstrap.Modal.getOrCreateInstance($("pollModal"));
 const optionHost=$("pollOptions");
-let loadToken=0,createRequestID="",sidebarChannelID="",expandedPollID="",voterTooltipSeq=0;
+let loadToken=0,createRequestID="",sidebarChannelID="",voterTooltipSeq=0;
 const MAX_VOTER_NAMES=20;
 function closeCreateModal(){const id=createRequestID;createModal.hide();setTimeout(()=>{if(createRequestID===id)createModal.hide()},800)}
 function optionInput(value=""){
@@ -39,9 +39,10 @@ function voteCount(p,o,c){
   wrap.append(label,tooltip);return wrap;
 }
 // A loaded poll can be much taller than its placeholder in the channel history.
+// While a jump highlights a message, the view belongs to that message, not to the bottom.
 function updateChannelCard(host,update){
   const messages=host.closest("#messages");
-  const keepBottom=messages&&(S.read.get(S.channel?.id)?.unreadCount||0)===0&&messages.scrollHeight-messages.scrollTop-messages.clientHeight<=24;
+  const keepBottom=messages&&S.highlightedMessage?.channelID!==S.channel?.id&&(S.read.get(S.channel?.id)?.unreadCount||0)===0&&messages.scrollHeight-messages.scrollTop-messages.clientHeight<=24;
   update();
   if(keepBottom)messages.scrollTop=messages.scrollHeight;
 }
@@ -113,7 +114,7 @@ function setPollChip(count){
 async function refreshSidebar(){
   const ch=S.channel,host=$("activePolls");
   $("createPoll").disabled=!canCreate();
-  if(sidebarChannelID!==ch?.id){sidebarChannelID=ch?.id||"";expandedPollID="";host.textContent="";setPollChip(0);}
+  if(sidebarChannelID!==ch?.id){sidebarChannelID=ch?.id||"";host.textContent="";setPollChip(0);}
   const token=++loadToken;
   if(!ch){host.textContent="チャンネルを選択してください";setPollChip(0);return;}
   if(!host.children.length)host.textContent="読み込み中…";
@@ -123,37 +124,24 @@ async function refreshSidebar(){
     const items=polls.filter(d=>d.acceptingResponses).map(d=>({deadline:d.poll.deadline,title:d.poll.question,data:d}));
     items.sort((a,b)=>(a.deadline?Date.parse(a.deadline):Infinity)-(b.deadline?Date.parse(b.deadline):Infinity));
     setPollChip(items.length);
-    const existingCard=expandedPollID?host.querySelector(`.poll-side-entry[data-poll-id="${expandedPollID}"] .poll-card-host`):null;
     const rows=document.createDocumentFragment();
-    let expandedCard=null;
     for(const item of items.slice(0,5)){
-      const id=item.data.poll.id;
-      const entry=document.createElement("div");entry.className="poll-side-entry";entry.dataset.pollId=id;
-      const button=text("button",`アンケート · ${item.title}${item.data.myResponse?" · 回答済":" · 未回答"}`,"poll-side-item");
-      button.type="button";button.setAttribute("aria-controls","active-poll-"+id);
-      const open=expandedPollID===id;
-      button.setAttribute("aria-expanded",String(open));
-      const card=open&&existingCard?existingCard:document.createElement("div");
-      card.id="active-poll-"+id;card.className="poll-card-host poll-side-card";
-      card.classList.toggle("hidden",!open);
-      button.onclick=()=>{
-        const next=button.getAttribute("aria-expanded")!=="true";
-        for(const other of host.querySelectorAll(".poll-side-entry")){
-          other.querySelector(".poll-side-item").setAttribute("aria-expanded","false");
-          other.querySelector(".poll-card-host").classList.add("hidden");
-        }
-        expandedPollID=next?id:"";
-        button.setAttribute("aria-expanded",String(next));
-        card.classList.toggle("hidden",!next);
-        if(next)renderCard(card,id);
+      const d=item.data,seq=d.poll.announcementSeq;
+      const entry=document.createElement("div");entry.className="poll-side-entry";entry.dataset.pollId=d.poll.id;
+      const button=text("button",`アンケート · ${item.title}${d.myResponse?" · 回答済":" · 未回答"}`,"poll-side-item");
+      button.type="button";button.title="メッセージ一覧のアンケートへ移動";
+      // The panel is too narrow for the card: show the announcement in the message list instead.
+      button.onclick=async()=>{
+        if(!seq){note("アンケートの投稿が見つかりません",true);return}
+        try{
+          if(!await showChannelMessage(ch.id,seq,{block:"start"}))return;
+          if(!desktopChannelInfo.matches)bootstrap.Offcanvas.getInstance($("channelInfoPanel"))?.hide();
+        }catch(e){note(`アンケートを開けません: ${e.message}`,true)}
       };
-      entry.append(button,card);rows.append(entry);
-      if(open)expandedCard=card;
+      entry.append(button);rows.append(entry);
     }
     if(!items.length)rows.append(text("span","受付中のアンケートはありません"));
     host.replaceChildren(rows);
-    if(!expandedCard)expandedPollID="";
-    else renderCard(expandedCard,expandedPollID);
   }catch(e){if(token===loadToken&&S.channel?.id===ch.id)host.textContent=e.message;}
 }
 window.pollChannelSelected=refreshSidebar;

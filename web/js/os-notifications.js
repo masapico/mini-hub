@@ -131,14 +131,7 @@ async function openOSNotificationTarget(target) {
                 throw Error("返信を開けませんでした");
             return;
         }
-        await select(target.channelId);
-        if (S.channel?.id !== target.channelId) return;
-        const page = await api(`/api/channels/${encodeURIComponent(target.channelId)}/messages?around=${target.seq}&limit=100`);
-        if (S.channel?.id !== target.channelId) return;
-        S.msgs = page.messages;
-        S.nextBefore = page.nextBefore;
-        render();
-        focusMessage(target.seq, target.channelId, true);
+        await showChannelMessage(target.channelId, target.seq);
     } catch (error) {
         note(`通知を開けません: ${error.message}`, true);
     }

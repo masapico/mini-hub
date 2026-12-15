@@ -1470,13 +1470,7 @@ async function loadMentions(append = false) {
 async function openMention(mention) {
     if (mention.message.threadRootSeq) { await openThreadMention(mention); return; }
     try {
-        await select(mention.channelId);
-        const page = await api(`/api/channels/${encodeURIComponent(mention.channelId)}/messages?around=${mention.message.seq}&limit=100`);
-        if (S.channel?.id !== mention.channelId) return;
-        S.msgs = page.messages;
-        S.nextBefore = page.nextBefore;
-        render();
-        focusMessage(mention.message.seq, mention.channelId, true);
+        if (!await showChannelMessage(mention.channelId, mention.message.seq)) return;
         if (!mention.readAt) {
             await api(`/api/mentions/${encodeURIComponent(mention.message.id)}/read`, { method: "PUT" });
             mention.readAt = new Date().toISOString();
@@ -2916,7 +2910,7 @@ function messageIsHighlighted(channelID, seq) {
     );
 }
 
-function focusMessage(seq, channelID, highlight = false) {
+function focusMessage(seq, channelID, highlight = false, block = "end") {
     if (S.channel?.id !== channelID) return;
     const host = $("messages"),
         selector = `.message[data-seq="${seq}"]`;
@@ -2925,7 +2919,7 @@ function focusMessage(seq, channelID, highlight = false) {
         const target = host.querySelector(selector);
         if (!target) return false;
         target.focus({ preventScroll: true });
-        target.scrollIntoView({ behavior: "smooth", block: "end" });
+        target.scrollIntoView({ behavior: "smooth", block });
         if (highlight) highlightMessage(target, seq, channelID);
         return true;
     };
@@ -2935,6 +2929,23 @@ function focusMessage(seq, channelID, highlight = false) {
     });
     observer.observe(host, { childList: true });
     setTimeout(() => observer.disconnect(), 5000);
+}
+
+// Shows a channel message in the main list: reuses the loaded history when it already
+// holds the message, otherwise loads the page around it. Returns false when the
+// channel changed before the message could be shown.
+async function showChannelMessage(channelID, seq, { block = "end" } = {}) {
+    if (S.channel?.id !== channelID) await select(channelID);
+    if (S.channel?.id !== channelID) return false;
+    if (!S.msgs.some((m) => m.seq === seq)) {
+        const page = await api(`/api/channels/${encodeURIComponent(channelID)}/messages?around=${seq}&limit=100`);
+        if (S.channel?.id !== channelID) return false;
+        S.msgs = page.messages;
+        S.nextBefore = page.nextBefore;
+        render();
+    }
+    focusMessage(seq, channelID, true, block);
+    return true;
 }
 
 function createUnreadLine(label, count) {
