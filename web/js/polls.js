@@ -67,7 +67,20 @@ function drawCard(host,d){
   const head=document.createElement("div");head.className="poll-card-head";const badges=document.createElement("span");badges.className="poll-badges";const mode=text("span",p.showVoters?"記名":"匿名","poll-mode"+(p.showVoters?" poll-mode-named":""));mode.title=p.showVoters?"回答者名がチャンネルのメンバーに表示されます":"回答者名は誰にも表示されません";badges.append(mode,text("span",pollOpen(d)?"受付中":"終了","poll-status"));head.append(text("strong",p.question),badges);card.append(head);
   if(p.description)card.append(text("p",p.description,"poll-description"));
   const form=document.createElement("form");form.className="poll-vote-form";
-  const selected=new Set(d.myResponse?.optionIds||[]);form.dataset.saved=JSON.stringify(p.options.filter(o=>selected.has(o.id)).map(o=>o.id));for(const o of p.options){const label=document.createElement("label");label.className="poll-choice";const input=document.createElement("input");input.type=p.multiple?"checkbox":"radio";input.name="pollChoice";input.value=o.id;input.checked=selected.has(o.id);input.disabled=!d.canVote||!pollOpen(d);label.append(input,text("span",o.text));form.append(label)}
+  const voting=d.canVote&&pollOpen(d);
+  const selected=new Set(d.myResponse?.optionIds||[]);form.dataset.saved=JSON.stringify(p.options.filter(o=>selected.has(o.id)).map(o=>o.id));
+  // Each option row carries its own count and bar, so the choices are listed once.
+  for(const [i,o] of p.options.entries()){
+    const c=d.counts[i];const row=document.createElement("div");row.className="poll-option";
+    const label=document.createElement(voting?"label":"div");label.className="poll-choice";
+    if(voting){const input=document.createElement("input");input.type=p.multiple?"checkbox":"radio";input.name="pollChoice";input.value=o.id;input.checked=selected.has(o.id);label.append(input)}
+    else if(selected.has(o.id)){row.classList.add("poll-choice-mine");const mark=text("span","✓","poll-mine-mark");mark.setAttribute("aria-label","あなたの回答");mark.title="あなたの回答";label.append(mark)}
+    label.append(text("span",o.text,"poll-choice-text"));
+    // The count stays outside the label: opening the voter tooltip must not toggle the choice.
+    const count=voteCount(p,o,c);count.classList.add("poll-option-count");
+    const bar=document.createElement("div");bar.className="poll-bar";const fill=document.createElement("div");fill.className="poll-bar-fill";const pct=Math.max(0,Math.min(100,c.percent));fill.style.width=pct+"%";fill.style.opacity=(0.35+(pct/100)*0.65).toFixed(2);bar.append(fill);
+    row.append(label,count,bar);form.append(row);
+  }
   const btnGroup=document.createElement("div");btnGroup.className="d-flex align-items-center gap-2 mt-2";
   const submit=document.createElement("button");submit.className="btn btn-success btn-sm";submit.type="submit";submit.textContent=d.myResponse?"回答を変更":"回答する";submit.disabled=!d.canVote||!pollOpen(d);btnGroup.append(submit);
   if(d.myResponse&&d.canVote&&pollOpen(d)){
@@ -80,12 +93,10 @@ function drawCard(host,d){
     };
     btnGroup.append(clearBtn);
   }
-  if(d.canVote&&pollOpen(d))form.append(btnGroup);
+  if(voting)form.append(btnGroup);
   const error=text("div","","text-danger small mt-1");form.append(error);form.onsubmit=async e=>{e.preventDefault();const ids=[...form.querySelectorAll("input:checked")].map(x=>x.value);submit.disabled=true;error.textContent="";try{const next=await api("/api/polls/"+encodeURIComponent(p.id)+"/vote",{method:"PUT",body:JSON.stringify({revision:d.myResponse?.seq||0,optionIds:ids})});drawCard(host,next);refreshSidebar()}catch(err){error.textContent=err.message;submit.disabled=false;if(err.message.includes("更新"))renderCard(host,p.id)}};card.append(form);
-  const summary=text("div",`回答者 ${d.respondents}人${p.multiple?` · 総選択数 ${d.totalVotes}票`:""}`,"poll-summary");card.append(summary);
-  const result=document.createElement("div");result.className="poll-results";for(const [i,o] of p.options.entries()){const c=d.counts[i];const row=document.createElement("div");row.className="poll-result";const line=document.createElement("div");line.className="poll-result-line";line.append(text("span",o.text),voteCount(p,o,c));const bar=document.createElement("div");bar.className="poll-bar";const fill=document.createElement("div");fill.className="poll-bar-fill";const pct=Math.max(0,Math.min(100,c.percent));fill.style.width=pct+"%";fill.style.opacity=(0.35+(pct/100)*0.65).toFixed(2);bar.append(fill);row.append(line,bar);result.append(row)}card.append(result);
+  const summary=text("div",`回答者 ${d.respondents}人${p.multiple?` · 総選択数 ${d.totalVotes}票`:""}${p.deadline?" · 締切 "+new Date(p.deadline).toLocaleString("ja-JP",{year:"numeric",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):""}`,"poll-summary");card.append(summary);
   if(p.multiple)card.append(text("div","複数選択のため割合の合計は100%を超えることがあります。","muted small"));
-  if(p.deadline)card.append(text("div","締切: "+new Date(p.deadline).toLocaleString("ja-JP"),"muted small mt-2"));
   const actions=document.createElement("div");actions.className="poll-manage-actions";
   if(d.canManage&&pollOpen(d)){const close=text("button","アンケートを締め切る","btn btn-outline-secondary btn-sm");close.type="button";close.onclick=async()=>{close.disabled=true;try{const next=await api("/api/polls/"+encodeURIComponent(p.id)+"/close",{method:"POST",body:JSON.stringify({revision:p.revision})});drawCard(host,next)}catch(e){error.textContent=e.message;close.disabled=false}};actions.append(close)}
   if(d.canWithdraw){const button=text("button","アンケートを取り消す","btn btn-outline-danger btn-sm");button.type="button";button.onclick=async()=>{if(!confirm("アンケートを取り消しますか？ 回答の受付を終了し、元の内容は保存されます。"))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/withdraw",{method:"POST"}));refreshSidebar()}catch(e){error.textContent=e.message;button.disabled=false}};actions.append(button)}

@@ -85,6 +85,17 @@ try{
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.x,y:box.y});
  await wait(`getComputedStyle(${namedCard}.querySelector('.poll-voters-tooltip')).display==='grid'`);
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+ // Each choice is listed once, with its count and bar in the same row.
+ assert.equal(await run(`(()=>{const c=${namedCard};return c.querySelectorAll('.poll-option').length===2&&c.querySelectorAll('.poll-option .poll-bar').length===2&&!c.querySelector('.poll-results')&&[...c.querySelectorAll('.poll-choice-text')].filter(x=>x.textContent==='はい').length===1&&c.querySelector('.poll-summary').textContent.startsWith('回答者 1人')})()`),true,'choices must be listed once');
+ // Clicking the voter count opens the tooltip without toggling the choice.
+ await run(`${namedCard}.querySelector('.poll-voters-trigger').click()`);
+ assert.equal(await run(`![...${namedCard}.querySelectorAll('.poll-choice input')].some(i=>i.checked)`),true,'voter count click toggled a choice');
+ // A closed poll shows results only and marks the viewer's own choice.
+ await run(`${namedCard}.querySelectorAll('.poll-choice input')[1].click();${namedCard}.querySelector('.poll-vote-form button').click()`);
+ await wait(`${namedCard}.querySelector('.poll-vote-form')?.dataset.saved==='["o2"]'`);
+ const namedPoll=await api('/api/polls/'+namedID);await api('/api/polls/'+namedID+'/close','POST',{revision:namedPoll.poll.revision});
+ await wait(`${namedCard}.querySelector('.poll-status')?.textContent==='終了'`);
+ assert.equal(await run(`(()=>{const c=${namedCard},rows=c.querySelectorAll('.poll-option');return !c.querySelector('.poll-vote-form input')&&!c.querySelector('.poll-vote-form button')&&rows.length===2&&!rows[0].classList.contains('poll-choice-mine')&&rows[1].classList.contains('poll-choice-mine')&&rows[1].querySelector('.poll-mine-mark')?.getAttribute('aria-label')==='あなたの回答'})()`),true,'closed poll must show results only');
  // The header poll and member buttons reveal the channel info column without scrolling the page layout.
  const layoutOK="(()=>{const app=document.querySelector('.app'),p=$('channelInfoPanel'),r=p.getBoundingClientRect(),c=$('channelInfoClose').getBoundingClientRect(),t=$('title').getBoundingClientRect();return {ok:app.scrollTop===0&&p.scrollTop===0&&document.scrollingElement.scrollTop===0&&r.top===0&&Math.round(r.bottom)===innerHeight&&Math.round(r.right)===innerWidth&&c.top>=0&&c.bottom<=innerHeight&&t.top>=0,appScroll:app.scrollTop,panelScroll:p.scrollTop,rect:[r.top,r.bottom,r.left,r.right],close:[c.top,c.bottom]}})()";
  const checkLayout=async label=>{await pause(150);const l=await run(layoutOK);assert.equal(l.ok,true,label+': '+JSON.stringify(l))};

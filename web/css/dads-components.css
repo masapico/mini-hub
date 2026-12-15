@@ -561,18 +561,19 @@ small.muted {
   font-size: 16px;
 }
 
-.poll-choice {
+.poll-option {
   border: 1px solid var(--dads-border-field);
   border-radius: var(--dads-radius-md);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.poll-choice:hover {
+.poll-option:has(input):hover {
   background-color: var(--color-primitive-solid-gray-50);
   border-color: var(--color-primitive-solid-gray-600);
 }
 
-.poll-choice:has(input:checked) {
+.poll-option:has(input:checked),
+.poll-option.poll-choice-mine {
   background-color: var(--color-key-50);
   border-color: var(--color-key-900);
 }
