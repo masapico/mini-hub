@@ -1,15 +1,15 @@
 module github.com/masapico/minihub
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/gofrs/flock v0.13.2
 	github.com/gorilla/websocket v1.5.3
-	github.com/zitadel/oidc/v3 v3.53.2
-	golang.org/x/crypto v0.59.0
-	golang.org/x/sys v0.50.0
-	modernc.org/sqlite v1.62.0
+	github.com/zitadel/oidc/v3 v3.55.1
+	golang.org/x/crypto v0.61.0
+	golang.org/x/sys v0.51.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -33,7 +33,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.46.0 // indirect
 	go.opentelemetry.io/otel/trace v1.46.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	modernc.org/libc v1.81.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
