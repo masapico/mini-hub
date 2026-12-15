@@ -388,6 +388,8 @@
         const container = $("aiCanvasMessages");
         if (!container) return;
         container.innerHTML = "";
+        const resetBtn = $("aiCanvasResetBtn");
+        if (resetBtn) resetBtn.disabled = State.messages.length === 0;
 
         if (State.messages.length === 0) {
             const welcome = document.createElement("div");
@@ -434,13 +436,11 @@
     async function updateAccountsDropdown() {
         const select = $("aiCanvasAccountSelect");
         const toggleBtn = $("aiCanvasToggle");
-        const sidebarBtn = $("sidebarCanvasBtn");
         if (!select) return;
 
         const isFeatureEnabled = document.body.dataset.aiCanvasEnabled !== "false";
         if (!isFeatureEnabled) {
             if (toggleBtn) toggleBtn.classList.add("hidden");
-            if (sidebarBtn) sidebarBtn.classList.add("hidden");
             if (State.open) toggleCanvas(false);
             return;
         }
@@ -459,13 +459,11 @@
 
         if (!accounts || accounts.length === 0) {
             if (toggleBtn) toggleBtn.classList.add("hidden");
-            if (sidebarBtn) sidebarBtn.classList.add("hidden");
             if (State.open) toggleCanvas(false);
             return;
         }
 
         if (toggleBtn) toggleBtn.classList.remove("hidden");
-        if (sidebarBtn) sidebarBtn.classList.remove("hidden");
 
         const prev = select.value || State.activeAccountID;
         select.innerHTML = "";
@@ -489,7 +487,6 @@
     function toggleCanvas(forceOpen) {
         const panel = $("aiCanvasPanel");
         const toggleBtn = $("aiCanvasToggle");
-        const sidebarBtn = $("sidebarCanvasBtn");
         const app = document.querySelector(".app");
         if (!panel) return;
 
@@ -500,9 +497,6 @@
         if (toggleBtn) {
             toggleBtn.setAttribute("aria-expanded", String(shouldOpen));
             toggleBtn.classList.toggle("active", shouldOpen);
-        }
-        if (sidebarBtn) {
-            sidebarBtn.classList.toggle("active", shouldOpen);
         }
         if (app) {
             app.classList.toggle("canvas-open", shouldOpen);
@@ -719,6 +713,11 @@
         let currentTotal = State.stagedAttachments.reduce((acc, f) => acc + f.size, 0);
 
         Array.from(files).forEach((file) => {
+            // Dropped files bypass the file input's accept list, so check the extension here.
+            if (typeof window.isAllowedAttachmentFile === "function" && !window.isAllowedAttachmentFile(file.name)) {
+                window.note?.(`未対応のファイル形式です: ${file.name}（Office文書、PDF、テキスト/データ形式のみ対応）`, true);
+                return;
+            }
             if (file.size > maxSingle) {
                 window.note?.(`ファイルサイズは20MB以内です (${file.name})`, true);
                 return;
@@ -741,6 +740,53 @@
             };
             reader.readAsDataURL(file);
         });
+    }
+
+    // Accepts files dropped anywhere on the canvas panel. Elsewhere in the window a
+    // dropped file is ignored instead of the browser navigating away to open it.
+    function setupDropZone() {
+        const panel = $("aiCanvasPanel");
+        if (!panel) return;
+        const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+        let depth = 0;
+        const clear = () => {
+            depth = 0;
+            panel.classList.remove("is-dragover");
+        };
+
+        panel.addEventListener("dragenter", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            depth++;
+            panel.classList.add("is-dragover");
+        });
+        panel.addEventListener("dragover", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+        });
+        panel.addEventListener("dragleave", (e) => {
+            if (!hasFiles(e)) return;
+            depth = Math.max(0, depth - 1);
+            if (depth === 0) panel.classList.remove("is-dragover");
+        });
+        panel.addEventListener("drop", (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            clear();
+            if (e.dataTransfer.files?.length) handleFileSelection(e.dataTransfer.files);
+        });
+
+        window.addEventListener("dragover", (e) => {
+            if (hasFiles(e) && !panel.contains(e.target)) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "none";
+            }
+        });
+        window.addEventListener("drop", (e) => {
+            if (hasFiles(e) && !panel.contains(e.target)) e.preventDefault();
+        });
+        window.addEventListener("dragend", clear);
     }
 
     function setupResizer() {
@@ -783,7 +829,6 @@
 
     function init() {
         const toggleBtn = $("aiCanvasToggle");
-        const sidebarBtn = $("sidebarCanvasBtn");
         const closeBtn = $("aiCanvasClose");
         const resetBtn = $("aiCanvasResetBtn");
         const form = $("aiCanvasForm");
@@ -793,9 +838,6 @@
 
         if (toggleBtn) {
             toggleBtn.onclick = () => toggleCanvas();
-        }
-        if (sidebarBtn) {
-            sidebarBtn.onclick = () => toggleCanvas();
         }
         if (closeBtn) {
             closeBtn.onclick = () => toggleCanvas(false);
@@ -842,6 +884,7 @@
                 }
             };
         }
+        setupDropZone();
 
         // Shortcut: Ctrl/Cmd + Shift + A to toggle
         window.addEventListener("keydown", (e) => {

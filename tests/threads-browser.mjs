@@ -40,7 +40,7 @@ try{
  await send('Network.setCookie',{name:admin.cookie.split('=')[0],value:admin.cookie.split('=').slice(1).join('='),url:base});
  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  await send('Page.navigate',{url:base});await wait("typeof T !== 'undefined' && S.me && S.channels.length===2");
- assert.equal(await run("!document.querySelector('#threadUpdates') && $('join') === document.querySelector('.topicons').firstElementChild"),true);
+ assert.equal(await run("!document.querySelector('#threadUpdates') && $('join').parentElement === document.querySelector('.topicons') && !!($('join').compareDocumentPosition(document.querySelector('.topicons-divider')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true);
  await run("$('threadTab').click()");
  assert.equal(await run("$('threadScopeChannel').disabled && $('threadScopeAll').getAttribute('aria-pressed') === 'true'"),true);
  await run("$('mentionTab').click()");

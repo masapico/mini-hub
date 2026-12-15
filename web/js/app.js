@@ -2125,14 +2125,41 @@ function syncChannelInfoViewport() {
     syncMemberPresence();
 }
 
+// Opens the channel information panel (desktop column or mobile offcanvas) and runs
+// then() once its contents are visible.
+function openChannelInfo(then) {
+    if (typeof closeThread === "function") closeThread(false);
+    if (desktopChannelInfo.matches) {
+        if (S.channelInfoCollapsed) setDesktopChannelInfoCollapsed(false);
+        then?.();
+        return;
+    }
+    if (channelInfoPanel.classList.contains("show")) {
+        then?.();
+        return;
+    }
+    S.channelInfoReturnFocus = true;
+    if (then) channelInfoPanel.addEventListener("shown.bs.offcanvas", () => then(), {once: true});
+    bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show();
+}
+
 channelInfoToggle.onclick = () => {
     if (desktopChannelInfo.matches) {
         setDesktopChannelInfoCollapsed(!S.channelInfoCollapsed);
         return;
     }
-    S.channelInfoReturnFocus = true;
-    bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show();
+    openChannelInfo();
 };
+$("headerMemberChip").onclick = () => openChannelInfo(() => {
+    const search = $("memberSearch");
+    search.scrollIntoView({block: "nearest"});
+    search.focus();
+});
+$("headerPollChip").onclick = () => openChannelInfo(() => {
+    const polls = $("activePolls");
+    polls.closest(".right-section").scrollIntoView({block: "start"});
+    (polls.querySelector("button") || polls).focus({preventScroll: true});
+});
 $("channelInfoClose").onclick = () => {
     if (desktopChannelInfo.matches) {
         setDesktopChannelInfoCollapsed(true);
@@ -3528,6 +3555,9 @@ function renderChannelMembers() {
         user.id.toLocaleLowerCase("ja-JP").includes(query));
     visible.sort((a, b) => a.id.localeCompare(b.id));
     $("memberCount").textContent = visible.length + " / " + members.length + " 名";
+    $("headerMemberCount").textContent = members.length;
+    $("headerMemberChip").setAttribute("aria-label", `参加者 ${members.length}名`);
+    $("headerMemberChip").classList.toggle("hidden", !S.channel);
     $("memberSearch").disabled = !S.channel;
     const host = $("members");
     host.replaceChildren();

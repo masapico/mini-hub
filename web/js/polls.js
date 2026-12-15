@@ -93,18 +93,25 @@ function drawCard(host,d){
   host.append(card);
 }
 window.pollRenderCard=renderCard;
+function setPollChip(count){
+  const chip=$("headerPollChip");if(!chip)return;
+  $("headerPollCount").textContent=count;
+  chip.setAttribute("aria-label",`受付中のアンケート ${count}件`);
+  chip.classList.toggle("hidden",count===0);
+}
 async function refreshSidebar(){
   const ch=S.channel,host=$("activePolls");
   $("createPoll").disabled=!canCreate();
-  if(sidebarChannelID!==ch?.id){sidebarChannelID=ch?.id||"";expandedPollID="";host.textContent="";}
+  if(sidebarChannelID!==ch?.id){sidebarChannelID=ch?.id||"";expandedPollID="";host.textContent="";setPollChip(0);}
   const token=++loadToken;
-  if(!ch){host.textContent="チャンネルを選択してください";return;}
+  if(!ch){host.textContent="チャンネルを選択してください";setPollChip(0);return;}
   if(!host.children.length)host.textContent="読み込み中…";
   try{
     const polls=await api("/api/polls?active=true&channelId="+encodeURIComponent(ch.id));
     if(token!==loadToken||S.channel?.id!==ch.id)return;
     const items=polls.filter(d=>d.acceptingResponses).map(d=>({deadline:d.poll.deadline,title:d.poll.question,data:d}));
     items.sort((a,b)=>(a.deadline?Date.parse(a.deadline):Infinity)-(b.deadline?Date.parse(b.deadline):Infinity));
+    setPollChip(items.length);
     const existingCard=expandedPollID?host.querySelector(`.poll-side-entry[data-poll-id="${expandedPollID}"] .poll-card-host`):null;
     const rows=document.createDocumentFragment();
     let expandedCard=null;

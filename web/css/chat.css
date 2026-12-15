@@ -1082,4 +1082,96 @@
     color: #fff;
     opacity: 0.7;
 }
+
+/* Channel header: info chips, AI canvas entry, utility icons */
+.app .topicons { gap: 6px; }
+.app .top-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 11px;
+    border: 1px solid #d3dde8;
+    border-radius: 999px;
+    background: #f8fafc;
+    color: #334155;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease;
+}
+.app .top-chip:hover { background: #eef2f7; border-color: #b9c8d8; }
+.app .top-chip:focus-visible { outline: var(--dads-focus-outline); outline-offset: var(--dads-focus-offset); }
+.app .top-chip svg { width: 15px; height: 15px; fill: currentColor; color: #64748b; }
+.app .topicons-divider {
+    width: 1px;
+    height: 24px;
+    margin: 0 4px;
+    background: #cbd5e1;
+    flex: 0 0 1px;
+}
+/* With nothing to its left, the divider would only add a stray line. */
+.app .topicons:not(:has(> :is(.top-chip, #join, #aiCanvasToggle):not(.hidden))) .topicons-divider { display: none; }
+.app .ai-canvas-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 14px;
+    border: 1px solid #c4b5fd;
+    border-radius: var(--ui-radius-control);
+    background: #f5f3ff;
+    color: #6d28d9;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.app .ai-canvas-toggle svg { width: 16px; height: 16px; fill: currentColor; }
+.app .ai-canvas-toggle:hover { background: #ede9fe; border-color: #a78bfa; }
+.app .ai-canvas-toggle.active { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.app .ai-canvas-toggle.active:hover { background: #6d28d9; border-color: #6d28d9; }
+.app .ai-canvas-toggle:focus-visible { outline: var(--dads-focus-outline); outline-offset: var(--dads-focus-offset); }
+/* Narrow screens: the AI canvas button keeps only its icon; phones also drop the chips. */
+@media (max-width: 1100px) {
+    .app .ai-canvas-toggle { width: 40px; padding: 0; justify-content: center; }
+    .app .ai-canvas-toggle-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (max-width: 720px) {
+    .app .top-title { flex: 1 1 0; }
+    .app .top-chip,
+    .app .topicons-divider { display: none; }
+    .app #aiCanvasToggle,
+    .app #channelMenu { order: 2; }
+}
+
+/* AI canvas: start-over button beside the model picker */
+.ai-canvas-account-bar .form-select { flex: 1 1 auto; min-width: 0; }
+.ai-canvas-reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.ai-canvas-reset svg { width: 14px; height: 14px; fill: currentColor; }
+
+/* AI canvas: drop files anywhere on the panel */
+.app .ai-canvas-panel.is-dragover::after {
+    content: "ここにファイルをドロップして添付";
+    position: absolute;
+    inset: 8px;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    border: 2px dashed #7c3aed;
+    border-radius: 12px;
+    background: rgb(245 243 255 / 92%);
+    color: #5b21b6;
+    font-weight: 700;
+    pointer-events: none;
+}
 }
