@@ -149,7 +149,7 @@ func TestHandlerRendersConfiguredUIStringsSafely(t *testing.T) {
 	}
 
 	application := request(t, Handler(testAuthenticator(true), Options{WorkspaceTitle: "社内チャット"}), "/").Body.String()
-	if !strings.Contains(application, `<span id="channelNavTitle">社内チャット</span>`) || !strings.Contains(application, `<title>社内チャット</title>`) {
+	if !strings.Contains(application, `<span id="channelNavTitle" class="brand-title">社内チャット</span>`) || !strings.Contains(application, `<title>社内チャット</title>`) {
 		t.Fatal("workspace title was not rendered in the application")
 	}
 }

@@ -2218,12 +2218,7 @@ const mentionWrap = document.createElement("span");
 mentionWrap.className = "mention-wrap";
 mentionWrap.innerHTML =
     '<button type="button" class="fmt fmt-mention" id="mentionButton" title="メンションを追加" aria-label="メンションを追加">@</button><div class="mention-menu hidden" id="mentionMenu"><div class="mention-search"><input id="mentionSearch" type="search" placeholder="名前またはIDで検索" autocomplete="off" aria-label="メンション候補を検索"></div><div class="mention-options" id="mentionOptions"></div></div>';
-const firstDivider = document.querySelector(".composer .tools #createPoll + .tool-divider");
-if (firstDivider) {
-    firstDivider.after(mentionWrap);
-} else {
-    document.querySelector(".composer .tools #createPoll")?.after(mentionWrap);
-}
+document.querySelector(".composer .tools")?.prepend(mentionWrap);
 const aiButton = document.createElement("button");
 aiButton.type = "button";
 aiButton.id = "aiButton";

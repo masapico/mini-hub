@@ -19,3 +19,5 @@
 .poll-voters-list>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .poll-voters-more{color:#cbd5e1}
 }
+/* The form wraps body and footer, so it must shrink for modal-dialog-scrollable to scroll the body. */
+#pollModal #pollForm{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}

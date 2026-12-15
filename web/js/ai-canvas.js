@@ -270,7 +270,7 @@
 
         const senderSpan = document.createElement("span");
         senderSpan.className = "ai-canvas-msg-sender";
-        const roleIcon = isAssistant ? window.svgIcon("robot") : window.svgIcon("person");
+        const roleIcon = isAssistant ? window.svgIcon("stars") : window.svgIcon("person");
         roleIcon.classList.add("ai-canvas-role-icon");
         senderSpan.append(roleIcon);
         const nameText = isAssistant ? getAssistantDisplayName(msg) : "あなた";

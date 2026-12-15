@@ -28,7 +28,13 @@ try{
  await run("select('general')");await wait("S.channel?.id==='general' && !$('createPoll').disabled");
  assert.equal(await run("$('participatingThreads')===null && $('threadTab')!==null && $('createSchedule')===null && $('createMenuButton')===null && $('activePollSchedules')===null"),true);
  assert.equal(await run("!$('pollScheduleNav') && !$('allPollSchedules') && !$('pollListModal') && !!$('pollModal')"),true);
- assert.equal(await run("$('createPoll').textContent.includes('アンケート') && !$('pollShowVoters').checked && $('pollModalTitle').textContent==='アンケートを作成' && document.querySelector('#channelInfoPanel h3').textContent.includes('アンケート')"),true);
+ assert.equal(await run("$('createPoll').getAttribute('aria-label')==='アンケートを作成' && $('createPoll').classList.contains('fmt') && $('linkButton').nextElementSibling?.nextElementSibling===$('createPoll') && !$('pollShowVoters').checked && $('pollModalTitle').textContent==='アンケートを作成' && document.querySelector('#channelInfoPanel h3').textContent.includes('アンケート')"),true);
+ // A short viewport must scroll the form body and keep the publish button on screen.
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:420,deviceScaleFactor:1,mobile:false});
+ await run("$('createPoll').click()");await wait("$('pollModal').classList.contains('show')");await pause(400);
+ assert.equal(await run("(()=>{const b=document.querySelector('#pollModal .modal-body'),p=$('pollPublish').getBoundingClientRect();return b.scrollHeight>b.clientHeight && getComputedStyle(b).overflowY==='auto' && p.top>=0 && p.bottom<=innerHeight})()"),true);
+ await run("bootstrap.Modal.getInstance($('pollModal')).hide()");await wait("!$('pollModal').classList.contains('show') && !document.querySelector('.modal-backdrop')");
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  await run("$('createPoll').click();$('pollQuestion').value='昼食は？';document.querySelectorAll('#pollOptions input')[0].value='和食';document.querySelectorAll('#pollOptions input')[1].value='洋食';$('pollMultiple').checked=true;$('pollForm').requestSubmit()");
  await wait("S.msgs.some(m=>m.pollRef) && document.querySelector('.poll-card .poll-choice')");
  // The author's own announcement must not mark the channel as unread.

@@ -587,7 +587,6 @@
 .app .channel-nav-close { margin-left: auto; }
 .app .composer .fmt { min-height: 36px; }
 .app .composer #send { min-height: 40px; }
-.app .composer #createPoll { min-height: 40px; }
 .app .channel-section-toggle { min-height: 30px; }
 
 @media (max-width: 720px) {
