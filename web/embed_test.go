@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -1106,7 +1107,17 @@ func request(t *testing.T, handler http.Handler, path string) *httptest.Response
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	// Embedded files keep the checkout's line endings (CRLF with core.autocrlf
+	// on Windows); assertions are written against the LF text stored in Git.
+	if isTextContent(recorder.Header().Get("Content-Type")) {
+		recorder.Body = bytes.NewBuffer(bytes.ReplaceAll(recorder.Body.Bytes(), []byte("\r\n"), []byte("\n")))
+	}
 	return recorder
+}
+
+func isTextContent(contentType string) bool {
+	return strings.HasPrefix(contentType, "text/") || strings.Contains(contentType, "javascript") ||
+		strings.Contains(contentType, "json") || strings.Contains(contentType, "svg")
 }
 
 func TestWebhookAdminUIEmbedded(t *testing.T) {

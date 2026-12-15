@@ -47,6 +47,12 @@ try{
  await wait("document.querySelector('#activePolls .poll-card') && document.querySelector('#activePolls .poll-side-item').getAttribute('aria-expanded')==='true'");
  await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click();document.querySelector('#activePolls .poll-vote-form button').click()");
  await wait("document.querySelector('#activePolls .poll-vote-form')?.dataset.saved==='[\"o1\",\"o2\"]' && !document.querySelector('#activePolls .poll-vote-form button')?.disabled");
+ // A refresh already in flight must not discard a choice changed while it waits for the API.
+ await run(`(()=>{const host=document.querySelector('#activePolls .poll-card-host'),original=api;window.__pollRefreshPending=true;window.__pollGate=new Promise(r=>window.__releasePoll=r);api=async(...args)=>{const result=await original(...args);if(String(args[0]).startsWith('/api/polls/')&&!args[1]){api=original;await window.__pollGate}return result};host.querySelector('.poll-vote-form').dataset.stale='1';pollRenderCard(host,host.dataset.pollId).finally(()=>{window.__pollRefreshPending=false})})()`);
+ await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click();window.__releasePoll()");
+ await wait("!window.__pollRefreshPending && !document.querySelector('#activePolls .poll-vote-form').dataset.stale");
+ assert.equal(await run("!document.querySelectorAll('#activePolls .poll-vote-form input')[0].checked && document.querySelectorAll('#activePolls .poll-vote-form input')[1].checked"),true,'in-flight refresh discarded the changed choice');
+ await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click()"); // back to the saved choice
  await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click()");
  await run("window.pollChannelSelected()");
  await wait("document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='true' && !document.querySelectorAll('#activePolls .poll-vote-form input')[0].checked");

@@ -48,10 +48,12 @@ function updateChannelCard(host,update){
 async function renderCard(host,id){
   if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id))return;
   host.dataset.pollId=id;const token=String(Number(host.dataset.pollLoad||0)+1);host.dataset.pollLoad=token;
-  const previous=host.querySelector(".poll-vote-form");const checked=previous?[...previous.querySelectorAll("input:checked")].map(x=>x.value):[];
-  const dirty=previous&&JSON.stringify(checked)!==previous.dataset.saved;const focus=host.contains(document.activeElement)?document.activeElement?.value||"submit":"";
   if(!host.querySelector(".poll-card"))host.replaceChildren(text("div","アンケートを読み込み中…","muted"));
-  try{const d=await api("/api/polls/"+encodeURIComponent(id));if(!host.isConnected||host.dataset.pollLoad!==token)return;updateChannelCard(host,()=>drawCard(host,d));if(dirty&&d.acceptingResponses){for(const input of host.querySelectorAll(".poll-vote-form input"))input.checked=checked.includes(input.value)}if(focus){const target=focus==="submit"?host.querySelector(".poll-vote-form button"):[...host.querySelectorAll(".poll-vote-form input")].find(input=>input.value===focus);target?.focus()}}
+  try{const d=await api("/api/polls/"+encodeURIComponent(id));if(!host.isConnected||host.dataset.pollLoad!==token)return;
+    // Read the form only now: choices changed while the request was in flight must survive the redraw.
+    const previous=host.querySelector(".poll-vote-form");const checked=previous?[...previous.querySelectorAll("input:checked")].map(x=>x.value):[];
+    const dirty=previous&&JSON.stringify(checked)!==previous.dataset.saved;const focus=host.contains(document.activeElement)?document.activeElement?.value||"submit":"";
+    updateChannelCard(host,()=>drawCard(host,d));if(dirty&&d.acceptingResponses){for(const input of host.querySelectorAll(".poll-vote-form input"))input.checked=checked.includes(input.value)}if(focus){const target=focus==="submit"?host.querySelector(".poll-vote-form button"):[...host.querySelectorAll(".poll-vote-form input")].find(input=>input.value===focus);target?.focus()}}
   catch(e){if(host.isConnected&&host.dataset.pollLoad===token)updateChannelCard(host,()=>host.replaceChildren(text("div",e.message,"text-danger")))}
 }
 function drawCard(host,d){
