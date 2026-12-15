@@ -139,6 +139,16 @@ func location(t *testing.T, resp *http.Response) string {
 	return resp.Header.Get("Location")
 }
 
+// waitForClockTick returns once time.Now() has moved past its value at the
+// call, so events before and after it get distinct timestamps even on
+// platforms with a coarse clock (Windows).
+func waitForClockTick() {
+	start := time.Now()
+	for !time.Now().After(start) {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func challenge(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
@@ -388,6 +398,8 @@ func TestSignedInPersonContinuesWithoutPassword(t *testing.T) {
 func TestPromptLoginAsksForPasswordAgain(t *testing.T) {
 	h := newHarness(t, nil)
 	h.signIn(h.browser, "alice")
+	// The existing session must be strictly older than the request.
+	waitForClockTick()
 	params := h.authorizeParams()
 	params.Set("prompt", "login")
 	bridge := h.startAuthorize(h.browser, params)
@@ -401,7 +413,7 @@ func TestPromptLoginAsksForPasswordAgain(t *testing.T) {
 	if page.StatusCode != http.StatusOK || !strings.Contains(string(html), "ログイン後、<strong>duckhrns</strong> に移動します") {
 		t.Fatalf("login page status=%d", page.StatusCode)
 	}
-	time.Sleep(10 * time.Millisecond)
+	waitForClockTick()
 	h.signIn(h.browser, "alice")
 	if loc := location(t, h.get(h.browser, bridge)); !strings.HasPrefix(loc, "/hub/oidc/authorize/callback?id=") {
 		t.Fatalf("after fresh login: %q", loc)
