@@ -45,34 +45,55 @@ func TestWithdrawalHTTPRoutes(t *testing.T) {
 	if strings.Contains(detail.Body.String(), "wrong question") {
 		t.Fatalf("poll leaked: %s", detail.Body.String())
 	}
-	s := request(t, h, http.MethodPost, "/api/schedules", "alice", map[string]any{"channelId": "c", "title": "wrong plan", "candidates": []map[string]string{{"date": "2027-01-10"}, {"date": "2027-01-11"}}})
-	if s.Code != http.StatusCreated {
-		t.Fatal(s.Body.String())
-	}
-	var schedule domain.Schedule
-	if err := json.Unmarshal(s.Body.Bytes(), &schedule); err != nil {
-		t.Fatal(err)
-	}
-	published := request(t, h, http.MethodPost, "/api/schedules/"+schedule.ID+"/publish", "alice", map[string]any{"revision": schedule.Revision})
-	if published.Code != http.StatusOK {
-		t.Fatal(published.Body.String())
-	}
-	w = request(t, h, http.MethodPost, "/api/schedules/"+schedule.ID+"/withdraw", "alice", nil)
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "wrong plan") {
-		t.Fatalf("schedule withdrawal=%d %s", w.Code, w.Body.String())
-	}
 	history = request(t, h, http.MethodGet, "/api/channels/c/messages?limit=10", "alice", nil)
-	if strings.Contains(history.Body.String(), "wrong question") || strings.Contains(history.Body.String(), "wrong plan") {
+	if strings.Contains(history.Body.String(), "wrong question") {
 		t.Fatalf("announcement leaked: %s", history.Body.String())
 	}
 	for _, tc := range []struct{ path, content string }{
 		{"/api/channels/c/messages/1/restore", "wrong text"},
 		{"/api/polls/" + poll.Poll.ID + "/restore", "wrong question"},
-		{"/api/schedules/" + schedule.ID + "/restore", "wrong plan"},
 	} {
 		r := request(t, h, http.MethodPost, tc.path, "alice", nil)
 		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), tc.content) {
 			t.Fatalf("restore %s=%d %s", tc.path, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestScheduleRoutesAreRemoved(t *testing.T) {
+	h := setupAPI(t)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/schedules"},
+		{http.MethodPost, "/api/schedules"},
+		{http.MethodGet, "/api/schedules/abc"},
+	} {
+		if r := request(t, h, tc.method, tc.path, "alice", nil); r.Code != http.StatusNotFound {
+			t.Fatalf("%s %s=%d %s", tc.method, tc.path, r.Code, r.Body.String())
+		}
+	}
+}
+
+func TestPollShowVotersHTTP(t *testing.T) {
+	h := setupAPI(t)
+	if created := request(t, h, http.MethodPost, "/api/channels", "admin", map[string]any{"id": "c", "name": "Chat", "type": "public", "members": []string{"alice"}}); created.Code != http.StatusCreated {
+		t.Fatal(created.Body.String())
+	}
+	p := request(t, h, http.MethodPost, "/api/polls", "alice", map[string]any{"channelId": "c", "question": "named", "options": []string{"A", "B"}, "showVoters": true})
+	if p.Code != http.StatusCreated {
+		t.Fatal(p.Body.String())
+	}
+	var created struct {
+		Poll domain.Poll `json:"poll"`
+	}
+	if err := json.Unmarshal(p.Body.Bytes(), &created); err != nil || !created.Poll.ShowVoters {
+		t.Fatalf("poll=%+v err=%v", created.Poll, err)
+	}
+	v := request(t, h, http.MethodPut, "/api/polls/"+created.Poll.ID+"/vote", "alice", map[string]any{"revision": 0, "optionIds": []string{"o1"}})
+	if v.Code != http.StatusOK || !strings.Contains(v.Body.String(), `"voters":["alice"]`) {
+		t.Fatalf("vote=%d %s", v.Code, v.Body.String())
+	}
+	read := request(t, h, http.MethodGet, "/api/channels/c/read", "alice", nil)
+	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `"unreadCount":0`) {
+		t.Fatalf("author read status=%d %s", read.Code, read.Body.String())
 	}
 }

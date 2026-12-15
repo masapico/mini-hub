@@ -1,4 +1,4 @@
-// Real-server smoke test for poll creation, voting, results, and responsive layout.
+// Real-server smoke test for poll creation, voting, anonymous and named results, unread state, and responsive layout.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,12 +25,14 @@ try{
  const run=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.result.exceptionDetails)throw Error(JSON.stringify(r.result.exceptionDetails));return r.result.result.value};
  const wait=async expression=>{for(let i=0;i<150;i++){if(await run(expression))return;await pause(50)}throw Error('timeout: '+expression)};
  await send('Runtime.enable');await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await send('Network.setCookie',{name:admin.cookie.split('=')[0],value:admin.cookie.split('=').slice(1).join('='),url:base});await send('Page.navigate',{url:base});await wait("typeof S !== 'undefined' && S.me && S.channels.length===1 && typeof pollRenderCard==='function'");
- await run("select('general')");await wait("S.channel?.id==='general' && !$('createMenuButton').disabled");
- assert.equal(await run("$('participatingThreads')===null && $('threadTab')!==null && $('createSchedule')!==null"),true);
+ await run("select('general')");await wait("S.channel?.id==='general' && !$('createPoll').disabled");
+ assert.equal(await run("$('participatingThreads')===null && $('threadTab')!==null && $('createSchedule')===null && $('createMenuButton')===null && $('activePollSchedules')===null"),true);
  assert.equal(await run("!$('pollScheduleNav') && !$('allPollSchedules') && !$('pollListModal') && !!$('pollModal')"),true);
- assert.equal(await run("$('createPoll').textContent==='アンケート' && $('pollModalTitle').textContent==='アンケートを作成' && document.querySelector('#channelInfoPanel h3').textContent.includes('アンケート')"),true);
+ assert.equal(await run("$('createPoll').textContent.includes('アンケート') && !$('pollShowVoters').checked && $('pollModalTitle').textContent==='アンケートを作成' && document.querySelector('#channelInfoPanel h3').textContent.includes('アンケート')"),true);
  await run("$('createPoll').click();$('pollQuestion').value='昼食は？';document.querySelectorAll('#pollOptions input')[0].value='和食';document.querySelectorAll('#pollOptions input')[1].value='洋食';$('pollMultiple').checked=true;$('pollForm').requestSubmit()");
  await wait("S.msgs.some(m=>m.pollRef) && document.querySelector('.poll-card .poll-choice')");
+ // The author's own announcement must not mark the channel as unread.
+ await pause(300);await wait("(S.read.get('general')?.unreadCount||0)===0 && !document.querySelector('#messages .unread-line') && document.querySelector('#messages .poll-mode')?.textContent==='匿名'");
  assert.equal(await run("S.msgs.find(m=>m.pollRef).text.startsWith('アンケートを開始しました: ') && document.querySelector('#messages .poll-card').getAttribute('aria-label').startsWith('アンケート: ') && document.querySelector('#messages .poll-vote-form button').textContent==='回答する'"),true);
  await run("S.msgs.find(m=>m.pollRef).text='投票を開始しました: 昼食は？';render()");
  await wait("document.querySelector('#messages .message .text')?.textContent.includes('アンケートを開始しました: 昼食は？') && !document.querySelector('#messages .message .text')?.textContent.includes('投票を開始しました')");
@@ -40,28 +42,40 @@ try{
  assert.equal(await run("document.querySelector('.poll-card').textContent.includes('総選択数 2票')"),true);
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelector('.poll-vote-form button').click()");await wait("document.querySelector('.poll-card').textContent.includes('総選択数 1票')");
  await run("document.querySelectorAll('.poll-card .poll-choice input')[0].click();document.querySelectorAll('.poll-card .poll-choice input')[0].focus()");const pollID=await run("S.msgs.find(m=>m.pollRef).pollRef.id");const vote=await fetch(base+'/api/polls/'+pollID+'/vote',{method:'PUT',headers:{Cookie:bob.cookie,'X-CSRF-Token':bob.csrf,'Content-Type':'application/json'},body:JSON.stringify({revision:0,optionIds:['o1']})});assert.equal(vote.ok,true,await vote.text());await wait("document.querySelector('.poll-card')?.textContent.includes('回答者 2人')");assert.equal(await run("document.querySelectorAll('.poll-card .poll-choice input')[0].checked && document.activeElement===document.querySelectorAll('.poll-card .poll-choice input')[0]"),true);
- await wait("document.querySelector('#activePollSchedules .poll-side-item')");
- await run("document.querySelector('#activePollSchedules .poll-side-item').click()");
- await wait("document.querySelector('#activePollSchedules .poll-card') && document.querySelector('#activePollSchedules .poll-side-item').getAttribute('aria-expanded')==='true'");
- await run("document.querySelectorAll('#activePollSchedules .poll-vote-form input')[0].click();document.querySelector('#activePollSchedules .poll-vote-form button').click()");
- await wait("document.querySelector('#activePollSchedules .poll-vote-form')?.dataset.saved==='[\"o1\",\"o2\"]' && !document.querySelector('#activePollSchedules .poll-vote-form button')?.disabled");
- await run("document.querySelectorAll('#activePollSchedules .poll-vote-form input')[0].click()");
+ await wait("document.querySelector('#activePolls .poll-side-item')");
+ await run("document.querySelector('#activePolls .poll-side-item').click()");
+ await wait("document.querySelector('#activePolls .poll-card') && document.querySelector('#activePolls .poll-side-item').getAttribute('aria-expanded')==='true'");
+ await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click();document.querySelector('#activePolls .poll-vote-form button').click()");
+ await wait("document.querySelector('#activePolls .poll-vote-form')?.dataset.saved==='[\"o1\",\"o2\"]' && !document.querySelector('#activePolls .poll-vote-form button')?.disabled");
+ await run("document.querySelectorAll('#activePolls .poll-vote-form input')[0].click()");
  await run("window.pollChannelSelected()");
- await wait("document.querySelector('#activePollSchedules .poll-side-item')?.getAttribute('aria-expanded')==='true' && !document.querySelectorAll('#activePollSchedules .poll-vote-form input')[0].checked");
- const schedule=await api('/api/schedules','POST',{channelId:'general',title:'来週の予定',candidates:[{date:'2027-01-10'},{date:'2027-01-11'}]});
- await api('/api/schedules/'+schedule.id+'/publish','POST',{revision:schedule.revision});
- await run("window.pollChannelSelected()");
- await wait("[...document.querySelectorAll('#activePollSchedules .poll-side-item')].some(b=>b.textContent.includes('予定 · 来週の予定'))");
- assert.equal(await run(`(()=>{let opened;window.open=(url,target,features)=>{opened={url,target,features}};[...document.querySelectorAll('#activePollSchedules .poll-side-item')].find(b=>b.textContent.includes('予定 · 来週の予定')).click();return opened?.url==='/schedules/${schedule.id}'&&opened.target==='_blank'&&opened.features==='noopener,noreferrer'})()`),true);
+ await wait("document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='true' && !document.querySelectorAll('#activePolls .poll-vote-form input')[0].checked");
  await run("document.dispatchEvent(new Event('poll-reconnect'))");
- await wait("document.querySelector('#activePollSchedules .poll-side-item')?.getAttribute('aria-expanded')==='true' && document.querySelector('#activePollSchedules .poll-card')");
+ await wait("document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='true' && document.querySelector('#activePolls .poll-card')");
  await api('/api/channels','POST',{id:'other',name:'別チャンネル',type:'public'});await wait("S.channels.length===2");
- await run("select('other')");await wait("S.channel?.id==='other' && $('activePollSchedules').textContent.includes('受付中のアンケート・予定はありません')");
- await run("select('general')");await wait("S.channel?.id==='general' && document.querySelector('#activePollSchedules .poll-side-item')?.getAttribute('aria-expanded')==='false'");
+ await run("select('other')");await wait("S.channel?.id==='other' && $('activePolls').textContent.includes('受付中のアンケートはありません')");
+ await run("select('general')");await wait("S.channel?.id==='general' && document.querySelector('#activePolls .poll-side-item')?.getAttribute('aria-expanded')==='false'");
  await wait("document.querySelector('.poll-card')");
+ // Named poll: voters stay hidden until the vote count is hovered or focused.
+ await run("$('createPoll').click();$('pollQuestion').value='記名の質問';document.querySelectorAll('#pollOptions input')[0].value='はい';document.querySelectorAll('#pollOptions input')[1].value='いいえ';$('pollShowVoters').checked=true;$('pollForm').requestSubmit()");
+ await wait("S.msgs.filter(m=>m.pollRef).length===2 && document.querySelectorAll('#messages .poll-card').length===2 && !$('pollModal').classList.contains('show')");
+ await pause(300);await wait("(S.read.get('general')?.unreadCount||0)===0 && !document.querySelector('#messages .unread-line')");
+ const namedID=await run("S.msgs.filter(m=>m.pollRef).at(-1).pollRef.id");
+ const namedVote=await fetch(base+'/api/polls/'+namedID+'/vote',{method:'PUT',headers:{Cookie:bob.cookie,'X-CSRF-Token':bob.csrf,'Content-Type':'application/json'},body:JSON.stringify({revision:0,optionIds:['o1']})});assert.equal(namedVote.ok,true,await namedVote.text());
+ const namedCard="[...document.querySelectorAll('#messages .poll-card')].at(-1)";
+ await wait(`${namedCard}.querySelector('.poll-voters-trigger')`);
+ assert.equal(await run(`${namedCard}.querySelector('.poll-mode-named')?.textContent==='記名' && !document.querySelector('#messages .poll-card').querySelector('.poll-voters-trigger') && ${namedCard}.querySelectorAll('.poll-voters-trigger').length===1`),true);
+ assert.equal(await run(`(()=>{const t=${namedCard}.querySelector('.poll-voters-trigger'),tip=${namedCard}.querySelector('.poll-voters-tooltip');return getComputedStyle(tip).display==='none'&&t.getAttribute('aria-describedby')===tip.id&&tip.getAttribute('role')==='tooltip'})()`),true);
+ await run(`${namedCard}.querySelector('.poll-voters-trigger').focus()`);
+ assert.equal(await run(`(()=>{const tip=${namedCard}.querySelector('.poll-voters-tooltip');return getComputedStyle(tip).display==='grid'&&tip.textContent.includes('Bob')&&tip.textContent.includes('はい · 1人')})()`),true);
+ await run("document.activeElement.blur()");
+ const box=await run(`(()=>{const t=${namedCard}.querySelector('.poll-voters-trigger');t.scrollIntoView({block:'center'});const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.x,y:box.y});
+ await wait(`getComputedStyle(${namedCard}.querySelector('.poll-voters-tooltip')).display==='grid'`);
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});assert.equal(await run("document.querySelector('.poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
  await run("$('channelInfoToggle').click()");await wait("$('channelInfoPanel').classList.contains('show')");
- await run("document.querySelector('#activePollSchedules .poll-side-item').click()");await wait("document.querySelector('#activePollSchedules .poll-card')");
- assert.equal(await run("document.querySelector('#activePollSchedules .poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
- assert.equal(errors.length,0,JSON.stringify(errors));await wait("!$('pollModal').classList.contains('show') && !document.querySelector('.modal-backdrop')");const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(temp,'poll-mobile.png'),Buffer.from(shot.result.data,'base64'));console.log('PASS: poll create, answer, change, anonymous result, navigation, mobile layout');console.log('Screenshot: '+path.join(temp,'poll-mobile.png'));
+ await run("document.querySelector('#activePolls .poll-side-item').click()");await wait("document.querySelector('#activePolls .poll-card')");
+ assert.equal(await run("document.querySelector('#activePolls .poll-card').getBoundingClientRect().width <= window.innerWidth"),true);
+ assert.equal(errors.length,0,JSON.stringify(errors));await wait("!$('pollModal').classList.contains('show') && !document.querySelector('.modal-backdrop')");const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(temp,'poll-mobile.png'),Buffer.from(shot.result.data,'base64'));console.log('PASS: poll create, answer, change, anonymous and named results, author unread state, navigation, mobile layout');console.log('Screenshot: '+path.join(temp,'poll-mobile.png'));
 }finally{cdp?.close();chrome?.kill();app.kill();}

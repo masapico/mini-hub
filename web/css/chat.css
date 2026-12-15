@@ -493,12 +493,6 @@
     border-color: #334155;
 }
 .app .join-action:not(.danger):hover { background: #1e293b; }
-.app .schedule-message-link {
-    background: #f1f5f9;
-    border-color: #cbd5e1;
-    color: #334155;
-}
-.app .schedule-message-link:hover { background: #e2e8f0; }
 .app .reaction-picker button {
     --reaction-color: #475569;
     --reaction-bg: #f1f5f9;
@@ -593,7 +587,7 @@
 .app .channel-nav-close { margin-left: auto; }
 .app .composer .fmt { min-height: 36px; }
 .app .composer #send { min-height: 40px; }
-.app .composer #createMenuButton { min-height: 40px; }
+.app .composer #createPoll { min-height: 40px; }
 .app .channel-section-toggle { min-height: 30px; }
 
 @media (max-width: 720px) {

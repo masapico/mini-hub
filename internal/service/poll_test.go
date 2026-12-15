@@ -201,3 +201,105 @@ func TestPollClearResponse(t *testing.T) {
 		t.Fatalf("unexpected revoted summary: %+v", revoted)
 	}
 }
+
+func TestPollCreateAdvancesAuthorReadState(t *testing.T) {
+	ctx := context.Background()
+	svc := setup(t)
+	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "general", Name: "General", Type: domain.ChannelPublic, Members: []string{"alice", "bob"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PostMessage(ctx, "bob", "general", "unread for alice"); err != nil {
+		t.Fatal(err)
+	}
+	in := service.NewPoll{RequestID: "pollreadstate", ChannelID: "general", Question: "Q", Options: []string{"A", "B"}}
+	created, err := svc.CreatePoll(ctx, "alice", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := svc.GetReadStatus(ctx, "alice", "general")
+	if err != nil || alice.UnreadCount != 0 || alice.LastReadSeq != created.Poll.AnnouncementSeq {
+		t.Fatalf("author read status=%+v err=%v", alice, err)
+	}
+	bob, err := svc.GetReadStatus(ctx, "bob", "general")
+	if err != nil || bob.UnreadCount != 1 {
+		t.Fatalf("other member read status=%+v err=%v", bob, err)
+	}
+	if _, err := svc.PostMessage(ctx, "bob", "general", "later"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePoll(ctx, "alice", in); err != nil {
+		t.Fatal(err)
+	}
+	alice, err = svc.GetReadStatus(ctx, "alice", "general")
+	if err != nil || alice.UnreadCount != 1 {
+		t.Fatalf("retry changed read status=%+v err=%v", alice, err)
+	}
+}
+
+func TestPollVotersVisibleOnlyWhenNamed(t *testing.T) {
+	ctx := context.Background()
+	svc := setup(t)
+	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "general", Name: "General", Type: domain.ChannelPublic, Members: []string{"alice", "bob"}}); err != nil {
+		t.Fatal(err)
+	}
+	anonymous, err := svc.CreatePoll(ctx, "alice", service.NewPoll{ChannelID: "general", Question: "anonymous", Options: []string{"A", "B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := svc.CreatePoll(ctx, "alice", service.NewPoll{ChannelID: "general", Question: "named", Options: []string{"A", "B"}, Multiple: true, ShowVoters: true})
+	if err != nil || !named.Poll.ShowVoters || anonymous.Poll.ShowVoters {
+		t.Fatalf("created named=%+v anonymous=%+v err=%v", named.Poll, anonymous.Poll, err)
+	}
+	for _, id := range []string{anonymous.Poll.ID, named.Poll.ID} {
+		if _, err := svc.VotePoll(ctx, "bob", id, 0, []string{"o1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.VotePoll(ctx, "alice", named.Poll.ID, 0, []string{"o1", "o2"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []string{"alice", "bob", "admin"} {
+		d, err := svc.GetPoll(ctx, viewer, anonymous.Poll.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range d.Counts {
+			if len(c.Voters) != 0 {
+				t.Fatalf("anonymous voters leaked to %s: %+v", viewer, d.Counts)
+			}
+		}
+	}
+	d, err := svc.GetPoll(ctx, "bob", named.Poll.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Counts[0].Voters; len(got) != 2 || got[0] != "alice" || got[1] != "bob" {
+		t.Fatalf("o1 voters=%v", got)
+	}
+	if got := d.Counts[1].Voters; len(got) != 1 || got[0] != "alice" {
+		t.Fatalf("o2 voters=%v", got)
+	}
+	if _, err := svc.VotePoll(ctx, "bob", named.Poll.ID, d.MyResponse.Seq, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err = svc.GetPoll(ctx, "alice", named.Poll.ID)
+	if err != nil || len(d.Counts[0].Voters) != 1 || d.Counts[0].Voters[0] != "alice" {
+		t.Fatalf("cleared answer still listed: %+v err=%v", d.Counts, err)
+	}
+}
+
+func TestPollRetryRejectsDifferentVoterVisibility(t *testing.T) {
+	ctx := context.Background()
+	svc := setup(t)
+	if _, err := svc.CreateChannel(ctx, "admin", domain.Channel{ID: "general", Name: "General", Type: domain.ChannelPublic, Members: []string{"alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	in := service.NewPoll{RequestID: "pollvisibility", ChannelID: "general", Question: "Q", Options: []string{"A", "B"}}
+	if _, err := svc.CreatePoll(ctx, "alice", in); err != nil {
+		t.Fatal(err)
+	}
+	in.ShowVoters = true
+	if _, err := svc.CreatePoll(ctx, "alice", in); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("visibility change accepted: %v", err)
+	}
+}

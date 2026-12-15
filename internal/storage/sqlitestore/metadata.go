@@ -84,24 +84,6 @@ func (s *Store) SaveSession(ctx context.Context, v *domain.Session) error {
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	return s.remove(ctx, "sessions", id)
 }
-func (s *Store) GetSchedule(ctx context.Context, id string) (*domain.Schedule, error) {
-	return get[domain.Schedule](ctx, s, "schedules", id)
-}
-func (s *Store) ListSchedules(ctx context.Context) ([]domain.Schedule, error) {
-	return list[domain.Schedule](ctx, s, "schedules")
-}
-func (s *Store) SaveSchedule(ctx context.Context, v *domain.Schedule) error {
-	if v == nil {
-		return errors.New("Schedule is required")
-	}
-	if v.Version == 0 {
-		v.Version = domain.Version
-	}
-	if err := checkIDs(v.ChannelID); err != nil {
-		return err
-	}
-	return s.save(ctx, "schedules", v.ID, v)
-}
 func (s *Store) GetAIAccount(ctx context.Context, id string) (*domain.AIAccount, error) {
 	return get[domain.AIAccount](ctx, s, "ai_accounts", id)
 }

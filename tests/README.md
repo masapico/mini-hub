@@ -26,7 +26,7 @@ $env:NODE_PATH = (Resolve-Path '.tmp/ui-review/node_modules').Path
 node tests/base-path-browser.cjs .tmp/minihub-base-path.exe
 ```
 
-ドメイン直下、`/hub`、および `/apps/chat`（CLIによる設定上書き）で確認します。ログイン後の詳細画面への復帰、予定調整の作成・編集・公開・一覧の期間切替と戻る操作、チャット内リンク・別タブでの作成、Cookieの送信範囲とログアウト、静的アセット、リアルタイム投稿、WebSocket再接続での取り逃し取得を検証します。予定調整のシナリオには専用の一時データだけを使用し、終了時に削除します。
+ドメイン直下、`/hub`、および `/apps/chat`（CLIによる設定上書き）で確認します。ログイン後の管理画面への復帰、アンケートの作成とチャンネル情報への表示、Cookieの送信範囲とログアウト、静的アセット、リアルタイム投稿、WebSocket再接続での取り逃し取得を検証します。専用の一時データだけを使用し、終了時に削除します。
 
 ## ブラウザ検証
 
@@ -60,9 +60,9 @@ go build -o /tmp/minihub-readme ./cmd/minihub
 BROWSER_PATH=/usr/bin/chromium node scripts/capture-readme.mjs /tmp/minihub-readme
 ```
 
-ブラウザの既定値はWindowsでMicrosoft Edge、macOSでGoogle Chrome、Linuxで`chromium`です。専用の一時データとローカルサーバーで架空の会話・RPA連携・スレッドAI連携・アンケート・AIキャンバス・予定調整を作成し、一般ユーザーの実画面を日本語・日本時間、1440×1000、倍率1で撮影します。予定の候補日は撮影日の翌週に生成します。既存の設定・データは使用しません。
+ブラウザの既定値はWindowsでMicrosoft Edge、macOSでGoogle Chrome、Linuxで`chromium`です。専用の一時データとローカルサーバーで架空の会話・RPA連携・スレッドAI連携・アンケート・AIキャンバスを作成し、一般ユーザーの実画面を日本語・日本時間、1440×1000、倍率1で撮影します。既存の設定・データは使用しません。
 
-予定調整は集計表が見切れないようページ全体を撮影します。全画面の撮影がすべて成功すると `docs/images/chat.png`、`ai.png`、`poll.png`、`ai-canvas.png`（`canvas.png`）、`schedule.png` を更新します。撮影に失敗した場合は掲載画像を更新せず、起動したサーバー・ブラウザと一時データを片付けます。
+全画面の撮影がすべて成功すると `docs/images/chat.png`、`ai.png`、`poll.png`、`ai-canvas.png`（`canvas.png`）を更新します。撮影に失敗した場合は掲載画像を更新せず、起動したサーバー・ブラウザと一時データを片付けます。
 
 画面を変更した際は再撮影し、日本語の読みやすさ、内容の見切れ、スレッド・回答・集計の表示とREADMEの画像リンクを確認して、変更した画像をコミットしてください。
 
@@ -140,7 +140,7 @@ Remove-Item Env:THREAD_CONNECTION_PROFILE,Env:THREAD_MIXED_PROFILE
 
 ## アンケート
 
-`polls-browser.mjs` は一時データの実サーバーとChromeで、アンケートの作成、回答変更、匿名集計、一覧モーダルの削除、チャンネル情報内でのアンケート、スマートフォン幅を検証します。
+`polls-browser.mjs` は一時データの実サーバーとChromeで、アンケートの作成、回答変更、匿名集計、記名式の回答者ツールチップ（hover／focus）、作成者の未読が増えないこと、予定調整の導線がないこと、チャンネル情報内でのアンケート、スマートフォン幅を検証します。
 
 ```bash
 go build -o /private/tmp/minihub-polls-browser ./cmd/minihub

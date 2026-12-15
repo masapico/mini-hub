@@ -38,7 +38,7 @@ node --test tests/id-validation.test.mjs # 管理画面のID入力チェック�
 | `web/` | 埋め込みWeb UI（HTML/CSS/JS＋同梱Bootstrap、ビルド工程なし）。チャット `index.html`、管理画面 `admin.html`（`/admin`）、共有のチャンネル管理 `js/channel-management.js` |
 | `tests/` | ブラウザ検証スクリプトと検証手順 |
 
-主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート・予定調整、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除、OpenID Provider（`auth.mode: "provider"`、同じサイトの業務アプリへのSSOと「アプリ」メニュー。連携アプリは管理画面で登録しDBに保存）、別ページの管理画面 `/admin`。
+主な機能：チャンネル（公開／非公開）・グループ・スレッド・リアクション・メンション・アンケート（匿名／記名）、Incoming Webhook（Slack互換・スレッド返信・トークン認証・レート制限）、AIメンション（`@ai:`）と個人用AIキャンバス（OpenAI互換API／ローカルLLM）、投稿の取り消し・復元、チャンネルのアーカイブ、停止中の保存期間による物理削除、OpenID Provider（`auth.mode: "provider"`、同じサイトの業務アプリへのSSOと「アプリ」メニュー。連携アプリは管理画面で登録しDBに保存）、別ページの管理画面 `/admin`。
 
 ## 守るべき制約
 

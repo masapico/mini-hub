@@ -1,7 +1,8 @@
 (() => {
 const createModal=bootstrap.Modal.getOrCreateInstance($("pollModal"));
 const optionHost=$("pollOptions");
-let loadToken=0,createRequestID="",sidebarChannelID="",expandedPollID="";
+let loadToken=0,createRequestID="",sidebarChannelID="",expandedPollID="",voterTooltipSeq=0;
+const MAX_VOTER_NAMES=20;
 function closeCreateModal(){const id=createRequestID;createModal.hide();setTimeout(()=>{if(createRequestID===id)createModal.hide()},800)}
 function optionInput(value=""){
   const row=document.createElement("div");row.className="poll-option-edit input-group mt-2";
@@ -11,16 +12,32 @@ function optionInput(value=""){
 function canCreate(){return !!S.channel&&member(S.channel)}
 function openCreate(){if(!canCreate())return;createRequestID=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");$("pollForm").reset();optionHost.replaceChildren();optionInput();optionInput();$("pollCreateError").textContent="";createModal.show();$("pollQuestion").focus();}
 $("createPoll").onclick=openCreate;
-$("createSchedule").onclick=()=>{if(canCreate())window.open(Minihub.url("/schedules/new?channelId="+encodeURIComponent(S.channel.id)),"_blank","noopener,noreferrer")};
 $("addPollOption").onclick=()=>{if(optionHost.children.length<10)optionInput()};
 $("pollForm").onsubmit=async event=>{
   event.preventDefault();if(!canCreate())return;
   const button=$("pollPublish");button.disabled=true;$("pollCreateError").textContent="";
-  try{const deadline=$("pollDeadline").value;await api("/api/polls",{method:"POST",body:JSON.stringify({requestId:createRequestID,channelId:S.channel.id,question:$("pollQuestion").value,description:$("pollDescription").value,options:[...optionHost.querySelectorAll("input")].map(x=>x.value),multiple:$("pollMultiple").checked,deadline:deadline?new Date(deadline).toISOString():null})});closeCreateModal();note("アンケートを公開しました");refreshSidebar();}
+  try{const channelID=S.channel.id,deadline=$("pollDeadline").value;const created=await api("/api/polls",{method:"POST",body:JSON.stringify({requestId:createRequestID,channelId:channelID,question:$("pollQuestion").value,description:$("pollDescription").value,options:[...optionHost.querySelectorAll("input")].map(x=>x.value),multiple:$("pollMultiple").checked,showVoters:$("pollShowVoters").checked,deadline:deadline?new Date(deadline).toISOString():null})});closeCreateModal();
+    // The announcement is the author's own post: keep it out of the unread count, as send() does.
+    const seq=created?.poll?.announcementSeq;if(seq&&typeof advanceLocalRead==="function"){advanceLocalRead(channelID,seq);if(S.channel?.id===channelID&&typeof catchup==="function")catchup()}
+    note("アンケートを公開しました");refreshSidebar();}
   catch(e){$("pollCreateError").textContent=e.message;}finally{button.disabled=false;}
 };
 function text(tag,content,className=""){const node=document.createElement(tag);node.textContent=content;if(className)node.className=className;return node}
 function pollOpen(d){return d.acceptingResponses}
+// Named polls reveal voters only on hover or focus, so long lists never crowd the card.
+function voteCount(p,o,c){
+  const label=text("span",`${c.votes}票 · ${c.percent}%`);
+  const voters=p.showVoters?c.voters||[]:[];
+  if(!voters.length)return label;
+  const wrap=document.createElement("span");wrap.className="poll-voters-wrap";
+  const tooltip=document.createElement("span");tooltip.className="poll-voters-tooltip";tooltip.setAttribute("role","tooltip");tooltip.id=`poll-voters-${++voterTooltipSeq}`;
+  label.className="poll-voters-trigger";label.tabIndex=0;label.setAttribute("aria-describedby",tooltip.id);
+  const list=document.createElement("span");list.className="poll-voters-list";
+  for(const id of voters.slice(0,MAX_VOTER_NAMES))list.append(text("span",S.directory?.get(id)||`@${id}`));
+  if(voters.length>MAX_VOTER_NAMES)list.append(text("span",`ほか${voters.length-MAX_VOTER_NAMES}人`,"poll-voters-more"));
+  tooltip.append(text("b",`${o.text} · ${voters.length}人`),list);
+  wrap.append(label,tooltip);return wrap;
+}
 // A loaded poll can be much taller than its placeholder in the channel history.
 function updateChannelCard(host,update){
   const messages=host.closest("#messages");
@@ -45,7 +62,7 @@ function drawCard(host,d){
     if(d.canRestore){const button=text("button","取り消しを戻す","btn btn-outline-secondary btn-sm");button.type="button";button.onclick=async()=>{if(!confirm("取り消しを戻し、アンケートを再表示しますか？"))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/restore",{method:"POST"}));refreshSidebar()}catch(e){button.disabled=false;note(e.message,true)}};card.append(button)}
     host.append(card);return;
   }
-  const head=document.createElement("div");head.className="poll-card-head";head.append(text("strong",p.question),text("span",pollOpen(d)?"受付中":"終了","poll-status"));card.append(head);
+  const head=document.createElement("div");head.className="poll-card-head";const badges=document.createElement("span");badges.className="poll-badges";const mode=text("span",p.showVoters?"記名":"匿名","poll-mode"+(p.showVoters?" poll-mode-named":""));mode.title=p.showVoters?"回答者名がチャンネルのメンバーに表示されます":"回答者名は誰にも表示されません";badges.append(mode,text("span",pollOpen(d)?"受付中":"終了","poll-status"));head.append(text("strong",p.question),badges);card.append(head);
   if(p.description)card.append(text("p",p.description,"poll-description"));
   const form=document.createElement("form");form.className="poll-vote-form";
   const selected=new Set(d.myResponse?.optionIds||[]);form.dataset.saved=JSON.stringify(p.options.filter(o=>selected.has(o.id)).map(o=>o.id));for(const o of p.options){const label=document.createElement("label");label.className="poll-choice";const input=document.createElement("input");input.type=p.multiple?"checkbox":"radio";input.name="pollChoice";input.value=o.id;input.checked=selected.has(o.id);input.disabled=!d.canVote||!pollOpen(d);label.append(input,text("span",o.text));form.append(label)}
@@ -64,7 +81,7 @@ function drawCard(host,d){
   if(d.canVote&&pollOpen(d))form.append(btnGroup);
   const error=text("div","","text-danger small mt-1");form.append(error);form.onsubmit=async e=>{e.preventDefault();const ids=[...form.querySelectorAll("input:checked")].map(x=>x.value);submit.disabled=true;error.textContent="";try{const next=await api("/api/polls/"+encodeURIComponent(p.id)+"/vote",{method:"PUT",body:JSON.stringify({revision:d.myResponse?.seq||0,optionIds:ids})});drawCard(host,next);refreshSidebar()}catch(err){error.textContent=err.message;submit.disabled=false;if(err.message.includes("更新"))renderCard(host,p.id)}};card.append(form);
   const summary=text("div",`回答者 ${d.respondents}人${p.multiple?` · 総選択数 ${d.totalVotes}票`:""}`,"poll-summary");card.append(summary);
-  const result=document.createElement("div");result.className="poll-results";for(const [i,o] of p.options.entries()){const c=d.counts[i];const row=document.createElement("div");row.className="poll-result";const line=document.createElement("div");line.className="poll-result-line";line.append(text("span",o.text),text("span",`${c.votes}票 · ${c.percent}%`));const bar=document.createElement("div");bar.className="poll-bar";const fill=document.createElement("div");fill.className="poll-bar-fill";const pct=Math.max(0,Math.min(100,c.percent));fill.style.width=pct+"%";fill.style.opacity=(0.35+(pct/100)*0.65).toFixed(2);bar.append(fill);row.append(line,bar);result.append(row)}card.append(result);
+  const result=document.createElement("div");result.className="poll-results";for(const [i,o] of p.options.entries()){const c=d.counts[i];const row=document.createElement("div");row.className="poll-result";const line=document.createElement("div");line.className="poll-result-line";line.append(text("span",o.text),voteCount(p,o,c));const bar=document.createElement("div");bar.className="poll-bar";const fill=document.createElement("div");fill.className="poll-bar-fill";const pct=Math.max(0,Math.min(100,c.percent));fill.style.width=pct+"%";fill.style.opacity=(0.35+(pct/100)*0.65).toFixed(2);bar.append(fill);row.append(line,bar);result.append(row)}card.append(result);
   if(p.multiple)card.append(text("div","複数選択のため割合の合計は100%を超えることがあります。","muted small"));
   if(p.deadline)card.append(text("div","締切: "+new Date(p.deadline).toLocaleString("ja-JP"),"muted small mt-2"));
   const actions=document.createElement("div");actions.className="poll-manage-actions";
@@ -75,28 +92,21 @@ function drawCard(host,d){
 }
 window.pollRenderCard=renderCard;
 async function refreshSidebar(){
-  const ch=S.channel,host=$("activePollSchedules");
-  $("createMenuButton").disabled=!canCreate();
+  const ch=S.channel,host=$("activePolls");
+  $("createPoll").disabled=!canCreate();
   if(sidebarChannelID!==ch?.id){sidebarChannelID=ch?.id||"";expandedPollID="";host.textContent="";}
   const token=++loadToken;
   if(!ch){host.textContent="チャンネルを選択してください";return;}
   if(!host.children.length)host.textContent="読み込み中…";
   try{
-    const [polls,schedules]=await Promise.all([api("/api/polls?active=true&channelId="+encodeURIComponent(ch.id)),api("/api/schedules?period=upcoming&limit=50")]);
+    const polls=await api("/api/polls?active=true&channelId="+encodeURIComponent(ch.id));
     if(token!==loadToken||S.channel?.id!==ch.id)return;
-    const items=[...polls.filter(d=>d.acceptingResponses).map(d=>({kind:"poll",deadline:d.poll.deadline,title:d.poll.question,data:d})),...(schedules.schedules||[]).filter(s=>s.channelId===ch.id&&s.status==="open").map(s=>({kind:"schedule",deadline:s.responseDeadline,title:s.title,data:s}))];
+    const items=polls.filter(d=>d.acceptingResponses).map(d=>({deadline:d.poll.deadline,title:d.poll.question,data:d}));
     items.sort((a,b)=>(a.deadline?Date.parse(a.deadline):Infinity)-(b.deadline?Date.parse(b.deadline):Infinity));
     const existingCard=expandedPollID?host.querySelector(`.poll-side-entry[data-poll-id="${expandedPollID}"] .poll-card-host`):null;
     const rows=document.createDocumentFragment();
     let expandedCard=null;
     for(const item of items.slice(0,5)){
-      if(item.kind==="schedule"){
-        const button=text("button","予定 · "+item.title,"poll-side-item");
-        button.type="button";
-        button.onclick=()=>window.open(Minihub.url("/schedules/"+encodeURIComponent(item.data.id)),"_blank","noopener,noreferrer");
-        rows.append(button);
-        continue;
-      }
       const id=item.data.poll.id;
       const entry=document.createElement("div");entry.className="poll-side-entry";entry.dataset.pollId=id;
       const button=text("button",`アンケート · ${item.title}${item.data.myResponse?" · 回答済":" · 未回答"}`,"poll-side-item");
@@ -120,7 +130,7 @@ async function refreshSidebar(){
       entry.append(button,card);rows.append(entry);
       if(open)expandedCard=card;
     }
-    if(!items.length)rows.append(text("span","受付中のアンケート・予定はありません"));
+    if(!items.length)rows.append(text("span","受付中のアンケートはありません"));
     host.replaceChildren(rows);
     if(!expandedCard)expandedPollID="";
     else renderCard(expandedCard,expandedPollID);

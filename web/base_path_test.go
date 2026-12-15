@@ -15,7 +15,7 @@ func TestDeploymentPaths(t *testing.T) {
 		t.Run(base, func(t *testing.T) {
 			app := Mount(base, Handler(testAuthenticator(true), Options{BasePath: base}))
 			guest := Mount(base, Handler(testAuthenticator(false), Options{BasePath: base}))
-			for _, path := range []string{"/", "/schedules", "/schedules/new", "/schedules/example"} {
+			for _, path := range []string{"/"} {
 				response := request(t, app, base+path)
 				if response.Code != http.StatusOK {
 					t.Fatalf("GET %s: %d", base+path, response.Code)
@@ -26,7 +26,6 @@ func TestDeploymentPaths(t *testing.T) {
 			for _, tc := range []struct{ path, location string }{
 				{"/", base + "/login"},
 				{"/login.html", base + "/login"},
-				{"/schedules/example?tab=answers", base + "/login?next=" + url.QueryEscape(base+"/schedules/example?tab=answers")},
 			} {
 				response := request(t, guest, base+tc.path)
 				if response.Code != http.StatusFound || response.Header().Get("Location") != tc.location {

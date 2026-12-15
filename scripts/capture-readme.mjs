@@ -162,27 +162,6 @@ try {
     for (let i = 0; i < users.length; i++) await api(users[i], `/api/polls/${poll.id}/vote`, 'PUT', {
         revision: 0, optionIds: [poll.options[i === 1 ? 1 : 0].id],
     });
-    const dateParts = new Intl.DateTimeFormat('en', {
-        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date());
-    const datePart = type => dateParts.find(part => part.type === type).value;
-    const today = new Date(`${datePart('year')}-${datePart('month')}-${datePart('day')}T00:00:00Z`);
-    const candidates = [7, 8, 9].map(days => ({
-        date: new Date(today.getTime() + days * 86400000).toISOString().slice(0, 10),
-        startTime: '14:00', endTime: '15:00',
-    }));
-    let schedule = await api(users[2], '/api/schedules', 'POST', {
-        channelId: 'project', title: '業務改善ミーティング',
-        description: '受付フローの試行結果を共有します。参加できる日程を回答してください。', candidates,
-    });
-    schedule = await api(users[2], `/api/schedules/${schedule.id}/publish`, 'POST', {revision: schedule.revision});
-    const choices = [['yes', 'maybe', 'no'], ['yes', 'yes', 'no'], ['yes', 'no', 'maybe']];
-    for (let i = 0; i < users.length; i++) await api(users[i], `/api/schedules/${schedule.id}/responses/me`, 'PUT', {
-        revision: schedule.revision,
-        choices: Object.fromEntries(schedule.candidates.map((candidate, j) => [candidate.id, choices[i][j]])),
-        comment: ['初日が参加しやすいです。', '資料を準備します。', 'よろしくお願いします。'][i],
-    });
-
     const chrome = start(browserPath, ['--headless=new', '--remote-debugging-port=0',
         '--lang=ja-JP', '--user-data-dir=' + path.join(temp, 'browser'), 'about:blank']);
     const browserURL = await new Promise((resolve, reject) => {
@@ -309,17 +288,12 @@ try {
     images.set('canvas.png', images.get('ai-canvas.png'));
     await run("document.getElementById('aiCanvasClose')?.click()");
 
-    // 5. 予定調整画面
-    await send('Page.navigate', {url: base + '/schedules/' + schedule.id});
-    await wait("document.querySelector('#results tbody')?.rows.length === 4 && document.querySelectorAll('#responseChoices input:checked').length === 3");
-    await capture('schedule.png', true);
-
     // Stage every image first; a failed capture leaves the published set untouched.
     const output = path.join(root, 'docs', 'images');
     await fs.mkdir(output, {recursive: true});
     for (const [name, bytes] of images) await fs.writeFile(path.join(temp, name), bytes);
     for (const name of images.keys()) await fs.copyFile(path.join(temp, name), path.join(output, name));
-    console.log('Updated docs/images/{chat,poll,schedule,ai,ai-canvas}.png');
+    console.log('Updated docs/images/{chat,poll,ai,ai-canvas}.png');
 } finally {
     for (const request of pending.values()) clearTimeout(request.timer);
     socket?.close();

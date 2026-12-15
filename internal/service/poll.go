@@ -17,6 +17,8 @@ type PollCount struct {
 	OptionID string  `json:"optionId"`
 	Votes    int     `json:"votes"`
 	Percent  float64 `json:"percent"`
+	// Voters is filled only for polls created with ShowVoters.
+	Voters []string `json:"voters,omitempty"`
 }
 type PollDetail struct {
 	Poll               domain.Poll          `json:"poll"`
@@ -37,6 +39,7 @@ type NewPoll struct {
 	Description string     `json:"description"`
 	Options     []string   `json:"options"`
 	Multiple    bool       `json:"multiple"`
+	ShowVoters  bool       `json:"showVoters"`
 	Deadline    *time.Time `json:"deadline"`
 }
 
@@ -77,16 +80,16 @@ func (s *Service) CreatePoll(ctx context.Context, user string, in NewPoll) (Poll
 	}
 	if id == "" {
 		var err error
-		id, err = scheduleID()
+		id, err = newID()
 		if err != nil {
 			return PollDetail{}, err
 		}
 	}
 	now := time.Now()
-	p := &domain.Poll{Version: domain.Version, Revision: 1, ID: id, ChannelID: in.ChannelID, Question: question, Description: description, Options: opts, Multiple: in.Multiple, Deadline: in.Deadline, Status: "open", CreatedBy: user, CreatedAt: now, UpdatedAt: now}
+	p := &domain.Poll{Version: domain.Version, Revision: 1, ID: id, ChannelID: in.ChannelID, Question: question, Description: description, Options: opts, Multiple: in.Multiple, ShowVoters: in.ShowVoters, Deadline: in.Deadline, Status: "open", CreatedBy: user, CreatedAt: now, UpdatedAt: now}
 	existing, err := s.storage.GetPoll(ctx, id)
 	if err == nil {
-		if existing.CreatedBy != user || existing.ChannelID != in.ChannelID || existing.Question != question || existing.Description != description || existing.Multiple != in.Multiple || len(existing.Options) != len(opts) || !samePollDeadline(existing.Deadline, in.Deadline) {
+		if existing.CreatedBy != user || existing.ChannelID != in.ChannelID || existing.Question != question || existing.Description != description || existing.Multiple != in.Multiple || existing.ShowVoters != in.ShowVoters || len(existing.Options) != len(opts) || !samePollDeadline(existing.Deadline, in.Deadline) {
 			return PollDetail{}, ErrConflict
 		}
 		for i := range opts {
@@ -113,6 +116,8 @@ func (s *Service) CreatePoll(ctx context.Context, user string, in NewPoll) (Poll
 	if err != nil {
 		return PollDetail{}, err
 	}
+	// Like an ordinary post, the author's own announcement must not count as unread.
+	readErr := s.storage.SetReadState(ctx, user, in.ChannelID, m.Seq)
 	p.AnnouncementSeq = m.Seq
 	p.Revision++
 	p.UpdatedAt = time.Now()
@@ -123,7 +128,11 @@ func (s *Service) CreatePoll(ctx context.Context, user string, in NewPoll) (Poll
 		s.publisher.NewMessage(ctx, in.ChannelID, m.Seq)
 	}
 	s.notifyPoll(ctx, p)
-	return s.GetPoll(ctx, user, id)
+	d, err := s.GetPoll(ctx, user, id)
+	if err == nil && readErr != nil {
+		err = &CommittedMessageError{Err: fmt.Errorf("advance author read state: %w", readErr)}
+	}
+	return d, err
 }
 
 func samePollDeadline(a, b *time.Time) bool {
@@ -191,6 +200,9 @@ func (s *Service) GetPoll(ctx context.Context, user, id string) (PollDetail, err
 			for i := range d.Counts {
 				if d.Counts[i].OptionID == id {
 					d.Counts[i].Votes++
+					if p.ShowVoters {
+						d.Counts[i].Voters = append(d.Counts[i].Voters, r.UserID)
+					}
 				}
 			}
 		}

@@ -73,12 +73,13 @@ func TestHubPublishesOnlyAuthorizedEvents(t *testing.T) {
 	if event.Type != "reaction_changed" || event.ChannelID != "general" || event.MessageSeq != 41 {
 		t.Fatalf("unexpected reaction event: %#v", event)
 	}
-	hub.ScheduleChanged(context.Background(), "general", "plan1", 7)
+	hub.PollChanged(context.Background(), "general", "poll1", 7)
+	event = realtime.Event{}
 	if err := conn.ReadJSON(&event); err != nil {
 		t.Fatal(err)
 	}
-	if event.Type != "schedule_changed" || event.ChannelID != "general" || event.ScheduleID != "plan1" || event.Revision != 7 {
-		t.Fatalf("unexpected schedule event: %#v", event)
+	if event.Type != "poll_changed" || event.ChannelID != "general" || event.PollID != "poll1" || event.Revision != 7 {
+		t.Fatalf("unexpected poll event: %#v", event)
 	}
 	hub.ChannelsChanged(context.Background())
 	event = realtime.Event{}

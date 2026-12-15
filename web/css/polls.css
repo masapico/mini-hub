@@ -1,9 +1,21 @@
 @layer app {
 .poll-card{background:#fff;padding:14px;margin-top:12px;max-width:580px;color:#1f2937}
 .poll-card-head,.poll-result-line{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
-.poll-card-head strong{overflow-wrap:anywhere}.poll-status{font-size:.76rem;color:#516070;white-space:nowrap}.poll-description{white-space:pre-wrap;margin:8px 0}.poll-vote-form{display:grid;gap:6px;margin:12px 0}.poll-choice{display:flex;gap:8px;align-items:start;padding:7px 9px;cursor:pointer;overflow-wrap:anywhere}.poll-choice input{margin-top:4px}.poll-choice:has(input:disabled){cursor:default}.poll-summary{font-weight:600;margin:13px 0 8px}.poll-results{display:grid;gap:9px}.poll-result-line{font-size:.9rem}.poll-result-line span:last-child{white-space:nowrap;color:#4b5563}.poll-bar{height:8px;border-radius:9px;background:#e7edf2;overflow:hidden}.poll-bar-fill{height:100%;background:var(--poll-bar-color, #0d9488);border-radius:9px;transition:width .3s ease,opacity .3s ease}.poll-side-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:#234c70;padding:7px 2px;overflow-wrap:anywhere}.poll-side-item:hover{text-decoration:underline}.poll-side-entry{border-bottom:1px solid #e3e8ec;padding:3px 0}.poll-side-item[aria-expanded="true"]{font-weight:700}.poll-side-card .poll-card{margin:4px 0 12px;padding:11px}.poll-card-host{min-width:0}.poll-option-edit input{min-width:0}
+.poll-card-head strong{overflow-wrap:anywhere}.poll-status{font-size:.76rem;color:#516070;white-space:nowrap}.poll-description{white-space:pre-wrap;margin:8px 0}.poll-vote-form{display:grid;gap:6px;margin:12px 0}.poll-choice{display:flex;gap:8px;align-items:start;padding:7px 9px;cursor:pointer;overflow-wrap:anywhere}.poll-choice input{margin-top:4px}.poll-choice:has(input:disabled){cursor:default}.poll-summary{font-weight:600;margin:13px 0 8px}.poll-results{display:grid;gap:9px}.poll-result-line{font-size:.9rem}.poll-result-line>span:last-child{white-space:nowrap;color:#4b5563}.poll-bar{height:8px;border-radius:9px;background:#e7edf2;overflow:hidden}.poll-bar-fill{height:100%;background:var(--poll-bar-color, #0d9488);border-radius:9px;transition:width .3s ease,opacity .3s ease}.poll-side-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:#234c70;padding:7px 2px;overflow-wrap:anywhere}.poll-side-item:hover{text-decoration:underline}.poll-side-entry{border-bottom:1px solid #e3e8ec;padding:3px 0}.poll-side-item[aria-expanded="true"]{font-weight:700}.poll-side-card .poll-card{margin:4px 0 12px;padding:11px}.poll-card-host{min-width:0}.poll-option-edit input{min-width:0}
 @media(max-width:600px){.poll-card{padding:11px}.poll-result-line{font-size:.83rem}}
 .poll-manage-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;align-items:center}
 .poll-withdrawn{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:#f8fafc;border-style:dashed;color:#64748b}
 .poll-withdrawn-label{font-style:italic}
+.poll-badges{display:inline-flex;gap:8px;align-items:baseline;flex-shrink:0}
+.poll-mode{font-size:.72rem;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:0 7px;white-space:nowrap}
+.poll-mode-named{color:#115e59;border-color:#5eead4;background:#f0fdfa}
+.poll-voters-wrap{position:relative;display:inline-flex}
+.poll-voters-trigger{cursor:help;text-decoration:underline dotted;text-underline-offset:3px;border-radius:4px}
+.poll-voters-trigger:focus-visible{outline:2px solid #0d9488;outline-offset:2px}
+.poll-voters-tooltip{position:absolute;z-index:6;bottom:calc(100% + 7px);right:0;display:none;width:max-content;min-width:150px;max-width:280px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#1e293b;color:#fff;box-shadow:0 6px 18px #1e293b2e;font-size:var(--fs-xs, .75rem);font-weight:400;line-height:1.4;white-space:normal;text-align:left}
+.poll-voters-wrap:hover .poll-voters-tooltip,.poll-voters-wrap:focus-within .poll-voters-tooltip{display:grid;gap:5px}
+.poll-voters-tooltip b{overflow-wrap:anywhere}
+.poll-voters-list{display:grid;gap:2px;max-height:220px;overflow-y:auto;overscroll-behavior:contain}
+.poll-voters-list>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.poll-voters-more{color:#cbd5e1}
 }

@@ -16,15 +16,16 @@ import (
 	"time"
 )
 
-const messageColumns = `seq,id,ts,user_id,text,root,mention_ids,schedule_id,schedule_event,poll_id,ai,attachments,webhook`
+// schedule_id and schedule_event are dormant columns kept from the retired schedule feature.
+const messageColumns = `seq,id,ts,user_id,text,root,mention_ids,poll_id,ai,attachments,webhook`
 
 type scanner interface{ Scan(...any) error }
 
 func scanMessage(row scanner) (domain.Message, error) {
 	var m domain.Message
 	var ts string
-	var mentions, sch, event, poll, ai, attachments, webhook sql.NullString
-	err := row.Scan(&m.Seq, &m.ID, &ts, &m.UserID, &m.Text, &m.ThreadRootSeq, &mentions, &sch, &event, &poll, &ai, &attachments, &webhook)
+	var mentions, poll, ai, attachments, webhook sql.NullString
+	err := row.Scan(&m.Seq, &m.ID, &ts, &m.UserID, &m.Text, &m.ThreadRootSeq, &mentions, &poll, &ai, &attachments, &webhook)
 	if err != nil {
 		return m, missing(err)
 	}
@@ -36,9 +37,6 @@ func scanMessage(row scanner) (domain.Message, error) {
 		if err = json.Unmarshal([]byte(mentions.String), &m.MentionUserIDs); err != nil {
 			return m, err
 		}
-	}
-	if sch.Valid {
-		m.ScheduleRef = &domain.ScheduleReference{ID: sch.String, Event: event.String}
 	}
 	if poll.Valid {
 		m.PollRef = &domain.PollReference{ID: poll.String}
@@ -70,7 +68,7 @@ func insertMessage(ctx context.Context, tx *sql.Tx, ch string, m domain.Message)
 	if m.Seq < 1 || m.Text == "" || m.Timestamp.IsZero() || m.ThreadRootSeq < 0 || m.ThreadRootSeq >= m.Seq {
 		return errors.New("invalid message")
 	}
-	var mentions, sch, event, poll, ai, attachments, webhook any
+	var mentions, poll, ai, attachments, webhook any
 	if m.Webhook != nil {
 		b, err := json.Marshal(m.Webhook)
 		if err != nil {
@@ -99,23 +97,13 @@ func insertMessage(ctx context.Context, tx *sql.Tx, ch string, m domain.Message)
 		}
 		mentions = string(b)
 	}
-	if m.ScheduleRef != nil {
-		if err := checkIDs(m.ScheduleRef.ID); err != nil {
-			return err
-		}
-		if m.ScheduleRef.Event == "" {
-			return errors.New("schedule event is required")
-		}
-		sch = m.ScheduleRef.ID
-		event = m.ScheduleRef.Event
-	}
 	if m.PollRef != nil {
 		if err := checkIDs(m.PollRef.ID); err != nil {
 			return err
 		}
 		poll = m.PollRef.ID
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO messages(channel_id,seq,id,ts,ts_ns,user_id,text,root,mention_ids,schedule_id,schedule_event,poll_id,ai,attachments,webhook) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ch, m.Seq, m.ID, m.Timestamp.Format(time.RFC3339Nano), m.Timestamp.UnixNano(), m.UserID, m.Text, m.ThreadRootSeq, mentions, sch, event, poll, ai, attachments, webhook)
+	_, err := tx.ExecContext(ctx, `INSERT INTO messages(channel_id,seq,id,ts,ts_ns,user_id,text,root,mention_ids,poll_id,ai,attachments,webhook) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, ch, m.Seq, m.ID, m.Timestamp.Format(time.RFC3339Nano), m.Timestamp.UnixNano(), m.UserID, m.Text, m.ThreadRootSeq, mentions, poll, ai, attachments, webhook)
 	if err != nil {
 		return err
 	}
@@ -161,16 +149,6 @@ func (s *Store) AddMessage(ctx context.Context, ch string, m domain.Message) (do
 			}
 			if root != 0 {
 				return os.ErrNotExist
-			}
-		}
-		if m.ScheduleRef != nil {
-			old, err := scanMessage(tx.QueryRowContext(ctx, "SELECT "+messageColumns+" FROM messages WHERE channel_id=? AND schedule_id=? AND schedule_event=?", ch, m.ScheduleRef.ID, m.ScheduleRef.Event))
-			if err == nil {
-				m = old
-				return nil
-			}
-			if !errors.Is(err, os.ErrNotExist) {
-				return err
 			}
 		}
 		if m.PollRef != nil {

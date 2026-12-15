@@ -103,39 +103,32 @@ func TestHandlerSeparatesLoginAndApplication(t *testing.T) {
 	})
 }
 
-func TestSchedulePagesAndSafeNewTabLinksAreEmbedded(t *testing.T) {
+func TestPollNavigationIsEmbeddedAndSchedulePagesAreRemoved(t *testing.T) {
 	handler := Handler(testAuthenticator(true))
-	for _, path := range []string{"/schedules", "/schedules/new", "/schedules/abc123"} {
-		response := request(t, handler, path)
-		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `id="scheduleList"`) || !strings.Contains(response.Body.String(), `/js/schedule.js`) {
-			t.Fatalf("schedule page %s status=%d", path, response.Code)
+	for _, path := range []string{"/schedules", "/schedules/new", "/schedules/abc123", "/schedule.html", "/js/schedule.js", "/css/schedule.css"} {
+		if response := request(t, handler, path); response.Code != http.StatusNotFound {
+			t.Fatalf("removed schedule path %s status=%d", path, response.Code)
 		}
 	}
 	application := request(t, handler, "/").Body.String()
-	if !strings.Contains(application, `id="createSchedule"`) || !strings.Contains(application, `id="activePollSchedules"`) || !strings.Contains(application, `id="createPoll"`) || !strings.Contains(application, `id="pollModal"`) {
-		t.Fatal("poll and schedule navigation is missing")
+	for _, expected := range []string{`id="activePolls"`, `id="createPoll"`, `id="pollModal"`, `id="pollShowVoters"`} {
+		if !strings.Contains(application, expected) {
+			t.Fatalf("poll navigation is missing %s", expected)
+		}
 	}
-	for _, removed := range []string{`id="pollScheduleNav"`, `id="allPollSchedules"`, `id="pollListModal"`} {
+	for _, removed := range []string{`id="createSchedule"`, `id="activePollSchedules"`, `id="createMenuButton"`, `id="pollScheduleNav"`, `id="allPollSchedules"`, `id="pollListModal"`, `予定調整`} {
 		if strings.Contains(application, removed) {
-			t.Fatalf("obsolete poll and schedule navigation remains: %s", removed)
+			t.Fatalf("obsolete schedule navigation remains: %s", removed)
 		}
 	}
 	pollScript := request(t, handler, "/js/polls.js").Body.String()
-	if !strings.Contains(pollScript, `noopener,noreferrer`) || !strings.Contains(pollScript, `pollRenderCard`) || !strings.Contains(pollScript, `fill.style.opacity`) {
-		t.Fatal("safe poll and schedule links or dynamic poll opacity are missing")
-	}
-	script := request(t, handler, "/js/app.js").Body.String()
-	for _, expected := range []string{`link.target = "_blank"`, `link.rel = "noopener noreferrer"`, `scheduleReference`} {
-		if !strings.Contains(script, expected) {
-			t.Fatalf("chat schedule link behavior missing %q", expected)
+	for _, expected := range []string{`pollRenderCard`, `fill.style.opacity`, `showVoters`, `poll-voters-tooltip`} {
+		if !strings.Contains(pollScript, expected) {
+			t.Fatalf("poll script is missing %q", expected)
 		}
 	}
-}
-
-func TestUnauthenticatedSchedulePreservesSafeReturnPath(t *testing.T) {
-	recorder := request(t, Handler(testAuthenticator(false)), "/schedules/abc?tab=answers")
-	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/login?next=%2Fschedules%2Fabc%3Ftab%3Danswers" {
-		t.Fatalf("status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	if strings.Contains(pollScript, "/api/schedules") || strings.Contains(request(t, handler, "/js/app.js").Body.String(), "scheduleRef") {
+		t.Fatal("client scripts still reference schedules")
 	}
 }
 
@@ -216,11 +209,6 @@ func TestDigitalAgencyDesignSystemIsEmbedded(t *testing.T) {
 		t.Fatal("login HTML missing DADS stylesheet links")
 	}
 
-	scheduleHTML := request(t, handler, "/schedules").Body.String()
-	if !strings.Contains(scheduleHTML, `/css/dads-tokens.css`) || !strings.Contains(scheduleHTML, `/css/dads-components.css`) {
-		t.Fatal("schedule HTML missing DADS stylesheet links")
-	}
-
 	// Verify DADS tokens CSS contains key definitions
 	tokensCSS := request(t, handler, "/css/dads-tokens.css").Body.String()
 	for _, expected := range []string{
@@ -289,7 +277,7 @@ func TestDigitalAgencyDesignSystemIsEmbedded(t *testing.T) {
 			t.Fatalf("layers.css missing %q", expected)
 		}
 	}
-	for name, html := range map[string]string{"app": appHTML, "login": loginHTML, "schedule": scheduleHTML} {
+	for name, html := range map[string]string{"app": appHTML, "login": loginHTML} {
 		layers := strings.Index(html, `/css/layers.css"`)
 		tokens := strings.Index(html, `/css/dads-tokens.css"`)
 		if layers < 0 || tokens < 0 || layers > tokens {
@@ -367,7 +355,7 @@ func TestClientScriptsUseJapaneseRequestFailureMessages(t *testing.T) {
 	handler := Handler(testAuthenticator(false))
 	wantNetwork := "通信に失敗しました。ネットワーク接続を確認して、もう一度お試しください"
 	wantResponse := "サーバーからの応答を読み取れませんでした"
-	for _, path := range []string{"/js/app.js", "/js/login.js", "/js/schedule.js"} {
+	for _, path := range []string{"/js/app.js", "/js/login.js"} {
 		script := request(t, handler, path).Body.String()
 		for _, expected := range []string{wantNetwork, wantResponse} {
 			if !strings.Contains(script, expected) {
@@ -388,7 +376,6 @@ func TestStylesheetsIncludeContrastAndFocusStates(t *testing.T) {
 		".user.selected",
 		".group-row.selected",
 		".message.mine.mentioned",
-		".schedule-message-link:hover",
 	} {
 		if !strings.Contains(appStyles, expected) {
 			t.Fatalf("application stylesheet does not contain contrast rule %q", expected)
@@ -398,17 +385,6 @@ func TestStylesheetsIncludeContrastAndFocusStates(t *testing.T) {
 	sharedStyles := request(t, handler, "/css/theme.css").Body.String()
 	if !strings.Contains(sharedStyles, "--ui-control-line: #94a3b8") {
 		t.Fatal("shared stylesheet does not contain control contrast color")
-	}
-
-	scheduleStyles := request(t, handler, "/css/schedule.css").Body.String()
-	for _, expected := range []string{
-		"--control-line:var(--ui-control-line)",
-		".choice-buttons input:focus-visible + span",
-		".schedule-card:focus-visible",
-	} {
-		if !strings.Contains(scheduleStyles, expected) {
-			t.Fatalf("schedule stylesheet does not contain contrast rule %q", expected)
-		}
 	}
 }
 
@@ -1290,7 +1266,6 @@ func TestToastContainerPositioning(t *testing.T) {
 	}{
 		{authenticatedHandler, "/"},
 		{unauthenticatedHandler, "/login"},
-		{authenticatedHandler, "/schedules"},
 	} {
 		res := request(t, tc.handler, tc.path)
 		if res.Code != http.StatusOK {

@@ -59,9 +59,6 @@ func (s *Service) messageWithdrawal(ctx context.Context, channelID string, m dom
 	if m.PollRef != nil {
 		return s.withdrawal(ctx, "poll", channelID, m.PollRef.ID)
 	}
-	if m.ScheduleRef != nil {
-		return s.withdrawal(ctx, "schedule", channelID, m.ScheduleRef.ID)
-	}
 	return nil, nil
 }
 
@@ -95,7 +92,7 @@ func (s *Service) WithdrawMessage(ctx context.Context, actorID, channelID string
 	if err != nil {
 		return domain.Message{}, err
 	}
-	if m.PollRef != nil || m.ScheduleRef != nil {
+	if m.PollRef != nil {
 		return domain.Message{}, ErrInvalid
 	}
 	if err := s.canWithdraw(ctx, actorID, channelID, m.UserID); err != nil {
@@ -126,7 +123,7 @@ func (s *Service) RestoreMessage(ctx context.Context, actorID, channelID string,
 	if err != nil {
 		return domain.Message{}, err
 	}
-	if m.PollRef != nil || m.ScheduleRef != nil {
+	if m.PollRef != nil {
 		return domain.Message{}, ErrInvalid
 	}
 	if err := s.canWithdraw(ctx, actorID, channelID, m.UserID); err != nil {
@@ -183,58 +180,6 @@ func (s *Service) RestorePoll(ctx context.Context, actorID, id string) (PollDeta
 		s.notifyMessageChanged(ctx, p.ChannelID, p.AnnouncementSeq)
 	}
 	return s.GetPoll(ctx, actorID, id)
-}
-
-func (s *Service) WithdrawSchedule(ctx context.Context, actorID, id string) (ScheduleDetail, error) {
-	lock := s.channelLock("schedule:" + id)
-	lock.Lock()
-	defer lock.Unlock()
-	p, _, err := s.schedule(ctx, actorID, id)
-	if err != nil {
-		return ScheduleDetail{}, err
-	}
-	if p.Status == domain.ScheduleDraft {
-		return ScheduleDetail{}, ErrInvalid
-	}
-	if err := s.canWithdraw(ctx, actorID, p.ChannelID, p.CreatedBy); err != nil {
-		return ScheduleDetail{}, err
-	}
-	if _, err := s.saveWithdrawal(ctx, "schedule", p.ChannelID, id, actorID); err != nil {
-		return ScheduleDetail{}, err
-	}
-	s.notifySchedule(ctx, p)
-	for _, seq := range []int64{p.AnnouncementSeq, p.FinalAnnouncementSeq} {
-		if seq > 0 {
-			s.notifyMessageChanged(ctx, p.ChannelID, seq)
-		}
-	}
-	return s.GetSchedule(ctx, actorID, id)
-}
-
-func (s *Service) RestoreSchedule(ctx context.Context, actorID, id string) (ScheduleDetail, error) {
-	lock := s.channelLock("schedule:" + id)
-	lock.Lock()
-	defer lock.Unlock()
-	p, _, err := s.schedule(ctx, actorID, id)
-	if err != nil {
-		return ScheduleDetail{}, err
-	}
-	if err := s.canWithdraw(ctx, actorID, p.ChannelID, p.CreatedBy); err != nil {
-		return ScheduleDetail{}, err
-	}
-	if err := s.storage.RestoreWithdrawal(ctx, "schedule", p.ChannelID, id, actorID, time.Now()); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return ScheduleDetail{}, ErrInvalid
-		}
-		return ScheduleDetail{}, err
-	}
-	s.notifySchedule(ctx, p)
-	for _, seq := range []int64{p.AnnouncementSeq, p.FinalAnnouncementSeq} {
-		if seq > 0 {
-			s.notifyMessageChanged(ctx, p.ChannelID, seq)
-		}
-	}
-	return s.GetSchedule(ctx, actorID, id)
 }
 
 type messageChangePublisher interface {

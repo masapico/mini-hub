@@ -95,32 +95,6 @@ func TestWithdrawalKeepsRawDataAndHidesPublicViews(t *testing.T) {
 		t.Fatalf("poll announcement=%+v err=%v", page.Messages, err)
 	}
 
-	schedule, err := svc.CreateSchedule(ctx, "alice", service.NewSchedule{ChannelID: "private", Title: "secret plan", Candidates: []domain.ScheduleCandidate{{Date: "2027-01-10"}, {Date: "2027-01-11"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	schedule, err = svc.PublishSchedule(ctx, "alice", schedule.ID, schedule.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.WithdrawSchedule(ctx, "manager", schedule.ID); err != nil {
-		t.Fatal(err)
-	}
-	sd, err := svc.GetSchedule(ctx, "bob", schedule.ID)
-	if err != nil || sd.Schedule.Title != "" || len(sd.Schedule.Candidates) != 0 || sd.Schedule.Status != domain.ScheduleStatusWithdrawn {
-		t.Fatalf("public schedule=%+v err=%v", sd, err)
-	}
-	rawSchedule, err := store.GetSchedule(ctx, schedule.ID)
-	if err != nil || rawSchedule.Title != "secret plan" {
-		t.Fatalf("raw schedule=%+v err=%v", rawSchedule, err)
-	}
-	if _, err := svc.SetScheduleResponse(ctx, "bob", schedule.ID, schedule.Revision, map[string]domain.ScheduleChoice{}, ""); !errors.Is(err, service.ErrInvalid) {
-		t.Fatalf("response after withdrawal: %v", err)
-	}
-	page, err = svc.GetMessages(ctx, "bob", "private", storage.MessageQuery{Limit: 10})
-	if err != nil || page.Messages[2].Text != "" || page.Messages[2].ScheduleRef == nil {
-		t.Fatalf("schedule announcement=%+v err=%v", page.Messages, err)
-	}
 	if restored, err := svc.RestoreMessage(ctx, "manager", "private", m.Seq); err != nil || restored.Text != "secret body" {
 		t.Fatalf("restored message=%+v err=%v", restored, err)
 	}
@@ -129,9 +103,6 @@ func TestWithdrawalKeepsRawDataAndHidesPublicViews(t *testing.T) {
 	}
 	if restored, err := svc.RestorePoll(ctx, "manager", p.Poll.ID); err != nil || restored.Poll.Question != "secret question" || restored.Respondents != 1 {
 		t.Fatalf("restored poll=%+v err=%v", restored, err)
-	}
-	if restored, err := svc.RestoreSchedule(ctx, "manager", schedule.ID); err != nil || restored.Schedule.Title != "secret plan" {
-		t.Fatalf("restored schedule=%+v err=%v", restored, err)
 	}
 	if _, err := svc.WithdrawMessage(ctx, "alice", "private", m.Seq); err != nil {
 		t.Fatal(err)

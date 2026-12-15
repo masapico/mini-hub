@@ -85,11 +85,6 @@ type Storage interface {
 	SetReadState(context.Context, string, string, int64) error
 	ListMentions(context.Context, string) ([]domain.Mention, error)
 	SetMentionRead(context.Context, string, string, time.Time) error
-	GetSchedule(context.Context, string) (*domain.Schedule, error)
-	ListSchedules(context.Context) ([]domain.Schedule, error)
-	SaveSchedule(context.Context, *domain.Schedule) error
-	AddScheduleResponse(context.Context, string, domain.ScheduleResponse) (domain.ScheduleResponse, error)
-	ListScheduleResponses(context.Context, string) ([]domain.ScheduleResponse, error)
 	GetAIAccount(context.Context, string) (*domain.AIAccount, error)
 	ListAIAccounts(context.Context) ([]domain.AIAccount, error)
 	SaveAIAccount(context.Context, *domain.AIAccount) error

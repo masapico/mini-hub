@@ -115,21 +115,20 @@ type Attachment struct {
 }
 
 type Message struct {
-	AI             *AIMessage         `json:"ai,omitempty"`
+	AI             *AIMessage          `json:"ai,omitempty"`
 	Webhook        *WebhookMessageInfo `json:"webhook,omitempty"`
-	WithdrawnAt    *time.Time         `json:"withdrawnAt,omitempty"`
-	WithdrawnBy    string             `json:"withdrawnBy,omitempty"`
-	WithdrawnKind  string             `json:"withdrawnKind,omitempty"`
-	ThreadRootSeq  int64              `json:"threadRootSeq,omitempty"`
-	Seq            int64              `json:"seq"`
-	ID             string             `json:"id"`
-	Timestamp      time.Time          `json:"ts"`
-	UserID         string             `json:"userId"`
-	Text           string             `json:"text"`
-	MentionUserIDs []string           `json:"mentionUserIds,omitempty"`
-	ScheduleRef    *ScheduleReference `json:"scheduleRef,omitempty"`
-	PollRef        *PollReference     `json:"pollRef,omitempty"`
-	Attachments    []Attachment       `json:"attachments,omitempty"`
+	WithdrawnAt    *time.Time          `json:"withdrawnAt,omitempty"`
+	WithdrawnBy    string              `json:"withdrawnBy,omitempty"`
+	WithdrawnKind  string              `json:"withdrawnKind,omitempty"`
+	ThreadRootSeq  int64               `json:"threadRootSeq,omitempty"`
+	Seq            int64               `json:"seq"`
+	ID             string              `json:"id"`
+	Timestamp      time.Time           `json:"ts"`
+	UserID         string              `json:"userId"`
+	Text           string              `json:"text"`
+	MentionUserIDs []string            `json:"mentionUserIds,omitempty"`
+	PollRef        *PollReference      `json:"pollRef,omitempty"`
+	Attachments    []Attachment        `json:"attachments,omitempty"`
 }
 
 // AIMessage preserves attribution even after an account is removed from config.
@@ -240,20 +239,22 @@ type PollOption struct {
 }
 
 type Poll struct {
-	Version         int          `json:"version"`
-	Revision        int64        `json:"revision"`
-	ID              string       `json:"id"`
-	ChannelID       string       `json:"channelId"`
-	Question        string       `json:"question"`
-	Description     string       `json:"description,omitempty"`
-	Options         []PollOption `json:"options"`
-	Multiple        bool         `json:"multiple"`
-	Deadline        *time.Time   `json:"deadline,omitempty"`
-	Status          string       `json:"status"`
-	CreatedBy       string       `json:"createdBy"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	AnnouncementSeq int64        `json:"announcementSeq,omitempty"`
+	Version     int          `json:"version"`
+	Revision    int64        `json:"revision"`
+	ID          string       `json:"id"`
+	ChannelID   string       `json:"channelId"`
+	Question    string       `json:"question"`
+	Description string       `json:"description,omitempty"`
+	Options     []PollOption `json:"options"`
+	Multiple    bool         `json:"multiple"`
+	// ShowVoters is fixed at creation; absent (older polls) means anonymous.
+	ShowVoters      bool       `json:"showVoters,omitempty"`
+	Deadline        *time.Time `json:"deadline,omitempty"`
+	Status          string     `json:"status"`
+	CreatedBy       string     `json:"createdBy"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	AnnouncementSeq int64      `json:"announcementSeq,omitempty"`
 }
 
 type PollResponse struct {
@@ -262,64 +263,6 @@ type PollResponse struct {
 	UserID    string    `json:"userId"`
 	OptionIDs []string  `json:"optionIds"`
 	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-type ScheduleReference struct {
-	ID    string `json:"id"`
-	Event string `json:"event"`
-}
-
-type ScheduleStatus string
-
-const (
-	ScheduleDraft           ScheduleStatus = "draft"
-	ScheduleOpen            ScheduleStatus = "open"
-	ScheduleClosed          ScheduleStatus = "closed"
-	ScheduleFinalized       ScheduleStatus = "finalized"
-	ScheduleStatusWithdrawn ScheduleStatus = "withdrawn"
-)
-
-type ScheduleCandidate struct {
-	ID        string `json:"id"`
-	Date      string `json:"date"`
-	StartTime string `json:"startTime,omitempty"`
-	EndTime   string `json:"endTime,omitempty"`
-}
-
-type Schedule struct {
-	Version              int                 `json:"version"`
-	Revision             int64               `json:"revision"`
-	ID                   string              `json:"id"`
-	ChannelID            string              `json:"channelId"`
-	Title                string              `json:"title"`
-	Description          string              `json:"description,omitempty"`
-	TimeZone             string              `json:"timeZone"`
-	Candidates           []ScheduleCandidate `json:"candidates"`
-	ResponseDeadline     *time.Time          `json:"responseDeadline,omitempty"`
-	Status               ScheduleStatus      `json:"status"`
-	CreatedBy            string              `json:"createdBy"`
-	CreatedAt            time.Time           `json:"createdAt"`
-	UpdatedAt            time.Time           `json:"updatedAt"`
-	FinalCandidateID     string              `json:"finalCandidateId,omitempty"`
-	AnnouncementSeq      int64               `json:"announcementSeq,omitempty"`
-	FinalAnnouncementSeq int64               `json:"finalAnnouncementSeq,omitempty"`
-}
-
-type ScheduleChoice string
-
-const (
-	ScheduleYes   ScheduleChoice = "yes"
-	ScheduleMaybe ScheduleChoice = "maybe"
-	ScheduleNo    ScheduleChoice = "no"
-)
-
-type ScheduleResponse struct {
-	Version   int                       `json:"version"`
-	Seq       int64                     `json:"seq"`
-	UserID    string                    `json:"userId"`
-	Choices   map[string]ScheduleChoice `json:"choices"`
-	Comment   string                    `json:"comment,omitempty"`
-	UpdatedAt time.Time                 `json:"updatedAt"`
 }
 
 type Mention struct {
@@ -384,4 +327,3 @@ type AIDailyUsageSummary struct {
 	TotalCount int                 `json:"totalCount"`
 	UserUsage  []AIDailyUsageEntry `json:"userUsage"`
 }
-

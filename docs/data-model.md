@@ -56,6 +56,7 @@ erDiagram
         string id PK
         string channelId
         string status
+        bool showVoters
         int64 announcementSeq
     }
     POLL_RESPONSE {
@@ -63,18 +64,6 @@ erDiagram
         int64 seq
         string userId
         json optionIds
-    }
-    SCHEDULE {
-        string id PK
-        string channelId
-        string status
-        int64 announcementSeq
-    }
-    SCHEDULE_RESPONSE {
-        string scheduleId
-        int64 seq
-        string userId
-        string choices
     }
     WITHDRAWAL {
         string kind PK
@@ -111,14 +100,12 @@ erDiagram
     MESSAGE ||--o{ REACTION : "反応"
     CHANNEL ||--o{ POLL : "公開先"
     POLL ||--o{ POLL_RESPONSE : "回答履歴"
-    CHANNEL ||--o{ SCHEDULE : "公開先"
-    SCHEDULE ||--o{ SCHEDULE_RESPONSE : "回答履歴"
     CHANNEL ||--o{ WITHDRAWAL : "取消記録"
 ```
 
 これは**概念上の関係**です。`User.Groups` がグループ所属の正本で、チャンネルの直接参加者・割当グループ・管理者は `Channel` の配列にあります。独立した所属レコードを両方式で保存するわけではありません。グループ所属者とチャンネル割当グループから実効メンバーを判定します。公開チャンネルの閲覧は非参加者にも許可されますが、投稿は参加が必要です。非公開チャンネルは実効メンバーのみ閲覧・投稿できます。
 
-メッセージの `seq` はチャンネル内で単調増加し、返信も同じ連番を使います。`threadRootSeq=0` は本流、正の値は起点メッセージの連番です。人間による投稿、Incoming Webhook による外部通知、AI による自動回答はいずれも共通の `MESSAGE` レコードとして連番採番・永続化されます。既読位置はユーザー×チャンネルと、閲覧したスレッドごとに保持し、後戻りさせません。`POLL` と `SCHEDULE` は告知メッセージへの参照を持ちます。`WITHDRAWAL` はメッセージ・投票・予定調整の取消と復元の履歴で、元データの物理削除ではありません。
+メッセージの `seq` はチャンネル内で単調増加し、返信も同じ連番を使います。`threadRootSeq=0` は本流、正の値は起点メッセージの連番です。人間による投稿、Incoming Webhook による外部通知、AI による自動回答はいずれも共通の `MESSAGE` レコードとして連番採番・永続化されます。既読位置はユーザー×チャンネルと、閲覧したスレッドごとに保持し、後戻りさせません。`POLL` は告知メッセージへの参照を持ちます。`POLL.showVoters` は作成時に決める記名式の指定で、ない場合（既存データ）は匿名です。`WITHDRAWAL` はメッセージ・投票の取消と復元の履歴で、元データの物理削除ではありません。
 
 ## SQLiteの物理ER図
 
@@ -145,10 +132,6 @@ erDiagram
         json data
     }
     oidc_clients {
-        text id PK
-        json data
-    }
-    schedules {
         text id PK
         json data
     }
@@ -186,8 +169,8 @@ erDiagram
         text text
         int root
         text mention_ids
-        text schedule_id
-        text schedule_event
+        text schedule_id "休眠列（常にNULL）"
+        text schedule_event "休眠列（常にNULL）"
         text poll_id
         text ai
         text attachments
@@ -226,12 +209,6 @@ erDiagram
         text user_id PK
         int active
     }
-    response_events {
-        text schedule_id PK
-        int seq PK
-        text user_id
-        json data
-    }
     poll_response_events {
         text poll_id PK
         int seq PK
@@ -256,18 +233,17 @@ erDiagram
     messages ||--o{ reactions : "channel_id seq"
     users ||--o{ read_state : "user_id"
     channels ||--o{ read_state : "channel_id"
-    schedules ||--o{ response_events : "schedule_id"
     polls ||--o{ poll_response_events : "poll_id"
     channels ||--o{ withdrawals : "channel_id"
 ```
 
-図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`schedules`・`polls`・`ai_accounts`・`webhooks`・`oidc_keys`・`oidc_clients` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
+図の線は参照関係を示します。DB制約として宣言された外部キーは `mention_refs.message_id → messages.id` です。その他の参照はサービス層とストレージ処理で検証し、SQLの外部キー制約を示すものではありません。`users`・`groups`・`channels`・`sessions`・`polls`・`ai_accounts`・`webhooks`・`oidc_keys`・`oidc_clients` はバージョン付きJSONを1件ずつ保持します。`user_groups`、`channel_members`、`channel_groups`、`channel_managers`、`ai_account_groups` はそのJSONから作る**ビュー**であり、別の保存テーブルではありません。
 
-`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と回答イベント表は履歴、`reactions` はリアクションの現在状態を持ちます。SQLiteスキーマは現行の `PRAGMA user_version=10` です。
+`messages` は `(channel_id, seq)` が主キーで `id` は全体で一意です。`messages` にはスレッド・時刻・投稿者・投票の索引があります。`counters` は採番の正本で、将来履歴を消しても連番を再利用しないための表です。`reaction_events` と `poll_response_events` は履歴、`reactions` はリアクションの現在状態を持ちます。`messages.schedule_id`／`schedule_event` は廃止した予定調整の休眠列で、常にNULLです（v11の移行で `schedules`・`response_events` とともに整理。理由は [DESIGN.md](../DESIGN.md#58-予定調整の廃止)）。SQLiteスキーマは現行の `PRAGMA user_version=11` です。
 
 ## 保存構成（SQLite）
 
-永続化は組み込みSQLite（`dataDir/minuhub.db`）に一本化されています。`storage.json` に `"sqlite"` を記録し、`.minihub.lock` でプロセス排他制御を行います。メッセージ、既読状態、リアクション、アンケート、予定調整、AIアカウント設定、Incoming Webhook設定、OpenID Providerの署名鍵の全データがSQLiteのリレーショナルテーブルに保持されます。
+永続化は組み込みSQLite（`dataDir/minuhub.db`）に一本化されています。`storage.json` に `"sqlite"` を記録し、`.minihub.lock` でプロセス排他制御を行います。メッセージ、既読状態、リアクション、アンケート、AIアカウント設定、Incoming Webhook設定、OpenID Providerの署名鍵の全データがSQLiteのリレーショナルテーブルに保持されます。
 
 ## ユーザー・グループ・セッションの任意項目
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"github.com/masapico/minihub/internal/service"
 	"net/http"
 )
@@ -21,8 +22,12 @@ func (a *API) polls(w http.ResponseWriter, r *http.Request, user string) {
 		}
 		result, err := a.service.CreatePoll(r.Context(), user, in)
 		if err != nil {
-			a.writeError(w, err)
-			return
+			var committed *service.CommittedMessageError
+			if !errors.As(err, &committed) {
+				a.writeError(w, err)
+				return
+			}
+			a.logger.Error("poll committed but author read state was not updated", "userId", user, "channelId", in.ChannelID, "pollId", result.Poll.ID, "error", committed)
 		}
 		a.writeJSON(w, http.StatusCreated, result)
 	default:

@@ -30,7 +30,6 @@ type Event struct {
 	ChannelID     string    `json:"channelId,omitempty"`
 	Seq           int64     `json:"seq,omitempty"`
 	MessageSeq    int64     `json:"messageSeq,omitempty"`
-	ScheduleID    string    `json:"scheduleId,omitempty"`
 	PollID        string    `json:"pollId,omitempty"`
 	Revision      int64     `json:"revision,omitempty"`
 	UserID        string    `json:"userId,omitempty"`
@@ -187,10 +186,6 @@ func (h *Hub) ThreadUpdated(ctx context.Context, channelID string, root, seq int
 
 func (h *Hub) ReactionChanged(ctx context.Context, channelID string, messageSeq int64) {
 	h.publish(ctx, Event{Type: "reaction_changed", ChannelID: channelID, MessageSeq: messageSeq})
-}
-
-func (h *Hub) ScheduleChanged(ctx context.Context, channelID, scheduleID string, revision int64) {
-	h.publish(ctx, Event{Type: "schedule_changed", ChannelID: channelID, ScheduleID: scheduleID, Revision: revision})
 }
 
 func (h *Hub) PollChanged(ctx context.Context, channelID, pollID string, revision int64) {

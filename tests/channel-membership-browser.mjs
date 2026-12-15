@@ -146,7 +146,7 @@ try {
         }
         await search('チーム');
         assert.equal(await run("(() => {const nav=$('channelNav').getBoundingClientRect(), input=$('channelSearch').getBoundingClientRect(); return input.width > 100 && input.left >= nav.left && input.right <= nav.right && input.bottom <= nav.bottom && document.documentElement.scrollWidth <= innerWidth})()"), true);
-        assert.equal(await run("document.querySelector('.sidebar-links a').getAttribute('href') === '/schedules' && document.querySelector('.sidebar-links a').rel.includes('noopener')"), true);
+        assert.equal(await run("!document.querySelector('.sidebar-links a[href$=\"/schedules\"]')"), true);
         await pause(250);
         const screenshot = await send('Page.captureScreenshot', {format:'png'});
         fs.writeFileSync(path.join(temp, `channels-${width}.png`), Buffer.from(screenshot.result.data, 'base64'));

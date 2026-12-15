@@ -12,7 +12,7 @@ import (
 )
 
 func validWithdrawal(kind, channelID, targetID string) error {
-	if kind != "message" && kind != "poll" && kind != "schedule" {
+	if kind != "message" && kind != "poll" {
 		return errors.New("invalid withdrawal kind")
 	}
 	return checkIDs(channelID, targetID)

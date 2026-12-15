@@ -1851,30 +1851,6 @@ label.channel-membership-row { cursor: pointer; }
 .reaction-add-button:hover {
     background: var(--reaction-bg, #f1f5f9);
 }
-.schedule-message-link {
-    display: inline-flex;
-    max-width: 100%;
-    align-items: center;
-    gap: 6px;
-    margin-top: 7px;
-    padding: 6px 10px;
-    border: 1px solid #94a3b8;
-    border-radius: 8px;
-    color: #334155;
-    background: #eef1ef;
-    font-weight: 600;
-    text-decoration: none;
-}
-.schedule-message-link .bi { width: 16px; height: 16px; flex-shrink: 0; }
-.schedule-message-copy { display: grid; min-width: 0; gap: 2px; }
-.schedule-message-title { overflow-wrap: anywhere; }
-.schedule-message-title + .schedule-message-action { font-size: var(--fs-xs); font-weight: 400; }
-.schedule-message-link:hover {
-    border-color: var(--control-line);
-    color: #1e293b;
-    background: #e2e8f0;
-}
-
 /* Contrast and interaction refinements shared by the application views. */
 .section,
 .role,
@@ -1921,8 +1897,7 @@ label.channel-membership-row { cursor: pointer; }
 }
 .btn:focus-visible,
 .iconbtn:focus-visible,
-.fmt:focus-visible,
-.schedule-message-link:focus-visible {
+.fmt:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
 }

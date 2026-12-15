@@ -33,7 +33,7 @@ func TestUpgradeV9AddsOIDCClients(t *testing.T) {
 	}
 	defer s.Close()
 	var ver int
-	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != 10 {
+	if err := s.read.QueryRowContext(ctx, "PRAGMA user_version").Scan(&ver); err != nil || ver != SchemaVersion {
 		t.Fatalf("version=%d err=%v", ver, err)
 	}
 	if keys, err := s.ListOIDCKeys(ctx); err != nil || len(keys) != 1 {

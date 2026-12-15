@@ -83,7 +83,7 @@ func Open(path string) (_ *Store, err error) {
 	if err = w.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version < 0 || version > 10 {
+	if version < 0 || version > SchemaVersion {
 		return nil, fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
 	var mode string
@@ -262,6 +262,32 @@ PRAGMA user_version=10;`); err != nil {
 			return nil, err
 		}
 	}
+	if version >= 1 && version <= 10 {
+		tx, e := w.Begin()
+		if e != nil {
+			return nil, e
+		}
+		defer tx.Rollback()
+		// The schedule feature is retired: drop its data and keep the
+		// announcements as plain messages. A withdrawn schedule keeps its
+		// announcements withdrawn as message withdrawals. messages.schedule_id and
+		// schedule_event stay as always-NULL columns to avoid rebuilding messages.
+		if _, err = tx.Exec(`INSERT OR IGNORE INTO withdrawals(kind,channel_id,target_id,data)
+ SELECT 'message',m.channel_id,CAST(m.seq AS TEXT),json_set(w.data,'$.kind','message','$.targetId',CAST(m.seq AS TEXT))
+ FROM messages m JOIN withdrawals w ON w.kind='schedule' AND w.channel_id=m.channel_id AND w.target_id=m.schedule_id;
+UPDATE messages SET schedule_id=NULL,schedule_event=NULL WHERE schedule_id IS NOT NULL OR schedule_event IS NOT NULL;
+DELETE FROM withdrawals WHERE kind='schedule';
+DELETE FROM counters WHERE kind='schedule';
+DROP INDEX IF EXISTS response_latest;
+DROP TABLE IF EXISTS response_events;
+DROP TABLE IF EXISTS schedules;
+PRAGMA user_version=11;`); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
 	q.Add("_pragma", "query_only(1)")
 	u.RawQuery = q.Encode()
 	s.read, err = sql.Open("sqlite", u.String())
@@ -297,14 +323,17 @@ func (s *Store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// SchemaVersion is the SQLite user_version this build creates and migrates to.
+const SchemaVersion = 11
+
 // Metadata is small, versioned JSON per entity; histories and state are relational.
+// messages.schedule_id and schedule_event are dormant (always NULL) columns of the retired schedule feature.
 // Views expose membership without duplicating the authoritative metadata.
 const schema = `
 CREATE TABLE users(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE TABLE groups(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE TABLE channels(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE TABLE sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
-CREATE TABLE schedules(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE TABLE polls(id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE VIEW user_groups AS SELECT u.id user_id,j.value group_id FROM users u,json_each(u.data,'$.groups') j;
 CREATE VIEW channel_members AS SELECT c.id channel_id,j.value user_id FROM channels c,json_each(c.data,'$.members') j;
@@ -327,8 +356,6 @@ CREATE TABLE read_state(user_id TEXT NOT NULL,channel_id TEXT NOT NULL,root INTE
 CREATE TABLE mention_reads(user_id TEXT NOT NULL,message_id TEXT NOT NULL,read_at TEXT NOT NULL,PRIMARY KEY(user_id,message_id));
 CREATE TABLE reaction_events(event_id INTEGER PRIMARY KEY,channel_id TEXT NOT NULL,seq INTEGER NOT NULL,user_id TEXT NOT NULL,key TEXT NOT NULL,active INTEGER NOT NULL,ts TEXT NOT NULL,version INTEGER NOT NULL);
 CREATE TABLE reactions(channel_id TEXT NOT NULL,seq INTEGER NOT NULL,user_id TEXT NOT NULL,key TEXT NOT NULL,active INTEGER NOT NULL,PRIMARY KEY(channel_id,seq,key,user_id));
-CREATE TABLE response_events(schedule_id TEXT NOT NULL,seq INTEGER NOT NULL,user_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(schedule_id,seq));
-CREATE INDEX response_latest ON response_events(schedule_id,user_id,seq DESC);
 CREATE TABLE poll_response_events(poll_id TEXT NOT NULL,seq INTEGER NOT NULL,user_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(poll_id,seq));
 CREATE INDEX poll_response_latest ON poll_response_events(poll_id,user_id,seq DESC);
 CREATE TABLE migration_complete(id INTEGER PRIMARY KEY CHECK(id=1),manifest TEXT NOT NULL);
@@ -340,7 +367,7 @@ CREATE TABLE webhooks(id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, token_hash 
 CREATE INDEX webhooks_channel ON webhooks(channel_id);
 CREATE TABLE oidc_keys(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
 CREATE TABLE oidc_clients(id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
-PRAGMA user_version=10;
+PRAGMA user_version=11;
 `
 
 func get[T any](ctx context.Context, s *Store, table, id string) (*T, error) {

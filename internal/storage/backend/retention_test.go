@@ -61,21 +61,6 @@ func TestRetention(t *testing.T) {
 	if _, err := s.AddPollResponse(ctx, "poll", domain.PollResponse{UserID: "bob"}); err != nil {
 		t.Fatal(err)
 	}
-	schedule := &domain.Schedule{ID: "schedule", ChannelID: "chat", Title: "meeting", CreatedBy: "alice", CreatedAt: old}
-	if err := s.SaveSchedule(ctx, schedule); err != nil {
-		t.Fatal(err)
-	}
-	scheduleMessage, err := s.AddMessage(ctx, "chat", domain.Message{UserID: "alice", Text: "schedule announcement", Timestamp: old, ScheduleRef: &domain.ScheduleReference{ID: "schedule", Event: "published"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	laterScheduleMessage, err := s.AddMessage(ctx, "chat", domain.Message{UserID: "alice", Text: "later schedule announcement", Timestamp: fresh, ScheduleRef: &domain.ScheduleReference{ID: "schedule", Event: "finalized"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddScheduleResponse(ctx, "schedule", domain.ScheduleResponse{UserID: "bob"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.SetReadState(ctx, "bob", "chat", reply.Seq); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +80,7 @@ func TestRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview, err := Prune(ctx, root, cutoff, false)
-	if err != nil || preview.Messages != 6 || preview.Polls != 1 || preview.Schedules != 1 {
+	if err != nil || preview.Messages != 4 || preview.Polls != 1 {
 		t.Fatalf("preview=%+v err=%v", preview, err)
 	}
 	applied, err := Prune(ctx, root, cutoff, true)
@@ -106,7 +91,7 @@ func TestRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, seq := range []int64{rootMessage.Seq, reply.Seq, expiredReply.Seq, pollMessage.Seq, scheduleMessage.Seq, laterScheduleMessage.Seq} {
+	for _, seq := range []int64{rootMessage.Seq, reply.Seq, expiredReply.Seq, pollMessage.Seq} {
 		if _, err := s.GetMessage(ctx, "chat", seq); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("deleted seq %d still exists: %v", seq, err)
 		}
@@ -126,14 +111,11 @@ func TestRetention(t *testing.T) {
 	if _, err := s.GetPoll(ctx, "poll"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("poll remains: %v", err)
 	}
-	if _, err := s.GetSchedule(ctx, "schedule"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("schedule remains: %v", err)
-	}
 	if _, err := s.GetWithdrawal(ctx, "message", "chat", "1"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("withdrawal remains: %v", err)
 	}
 	newMessage, err := s.AddMessage(ctx, "chat", domain.Message{UserID: "alice", Text: "after retention"})
-	if err != nil || newMessage.Seq <= laterScheduleMessage.Seq {
+	if err != nil || newMessage.Seq <= pollMessage.Seq {
 		t.Fatalf("new seq=%d err=%v", newMessage.Seq, err)
 	}
 	if err := s.Close(); err != nil {
@@ -173,7 +155,7 @@ func TestSQLiteRetentionPendingRecovery(t *testing.T) {
 		t.Fatal("normal startup accepted pending retention")
 	}
 	resumed, err := Prune(ctx, root, cutoff, true)
-	if err != nil || !resumed.Cutoff.Equal(report.Cutoff) || resumed.Messages != report.Messages || resumed.Polls != report.Polls || resumed.Schedules != report.Schedules {
+	if err != nil || !resumed.Cutoff.Equal(report.Cutoff) || resumed.Messages != report.Messages || resumed.Polls != report.Polls {
 		t.Fatalf("resumed=%+v err=%v", resumed, err)
 	}
 	s, err = Open(root)

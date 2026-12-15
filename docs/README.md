@@ -7,7 +7,7 @@
 | [APIリファレンス](api.md) | 認証、エンドポイント、Incoming Webhook API、リアルタイムイベント |
 | [アーキテクチャ](architecture.md) | メッセージハブの配置、コンポーネント、Webhook・AI連携、ストレージ構成 |
 | [データモデル](data-model.md) | 論理ER図、SQLite（スキーマv8）の保存構造 |
-| [処理フロー](workflows.md) | 投稿・既読、Incoming Webhook受信、AIメンション、再接続、管理、投票・予定 |
+| [処理フロー](workflows.md) | 投稿・既読、Incoming Webhook受信、AIメンション、再接続、管理、投票 |
 | [AI連携](ai.md) | AIアカウント、送信する履歴、添付ファイル処理、外部APIのHTTP契約 |
 | [OpenID Connect 連携アプリ実装ガイド](oidc-rp-guide.md) | minihubでログインする業務アプリ（RP）の実装手順、クレーム、ログアウト、エラー処理 |
 | [SQLite保存方式](sqlite.md) | SQLite保存方式、エラー時の復旧、無停止バックアップ |
@@ -24,7 +24,7 @@
 
 | 資料 | 内容 |
 | --- | --- |
-| [ユーザー向け操作マニュアル](user-manual.md) | 基本操作、スレッド、リアクション、アンケート、予定調整、AI呼び出し・AIキャンバス |
+| [ユーザー向け操作マニュアル](user-manual.md) | 基本操作、スレッド、リアクション、アンケート、AI呼び出し・AIキャンバス |
 | [管理者向け操作マニュアル](admin-manual.md) | 初期設定、ユーザー・チャンネル・グループ管理、AI設定、Webhook設定、バックアップ、HTTP/HTTPS |
 | [ブラウザAPIを使ったOS通知の設定](browser-notifications.md) | ブラウザ通知・OS通知の許可手順とトラブルシューティング |
 | [保存方式](sqlite.md) | SQLite保存方式、エラー時の復旧、バックアップ |

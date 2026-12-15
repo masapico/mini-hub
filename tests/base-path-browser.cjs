@@ -86,64 +86,30 @@ async function waitForService(url, child) {
                     return text ? JSON.parse(text) : null;
                 }
                 await api('/api/channels', 'POST', {id: 'general', name: '全体連絡', type: 'public'});
-                const schedule = await api('/api/schedules', 'POST', {channelId: 'general', title: '運用日程', candidates: [{date: '2099-01-10'}, {date: '2099-01-11'}]});
-                await api(`/api/schedules/${schedule.id}/publish`, 'POST', {revision: schedule.revision});
-
                 const page = await context.newPage();
                 const errors = [];
                 page.on('pageerror', error => errors.push(error.message));
                 page.on('response', response => { if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
-                await page.goto(`${base}/schedules/${schedule.id}?tab=answers`);
+                await page.goto(`${base}/admin`);
                 assert.equal(new URL(page.url()).pathname, basePath + '/login');
-                assert.equal(new URL(page.url()).searchParams.get('next'), `${basePath}/schedules/${schedule.id}?tab=answers`);
+                assert.equal(new URL(page.url()).searchParams.get('next'), `${basePath}/admin`);
                 await page.locator('#uid').fill('admin');
                 await page.locator('#pw').fill(password);
                 await page.locator('#loginButton').click();
-                await page.waitForFunction(() => document.querySelector('#detailTitle')?.textContent === '運用日程');
-                assert.equal(new URL(page.url()).pathname, `${basePath}/schedules/${schedule.id}`);
-                await page.waitForFunction(() => state.ws?.readyState === WebSocket.OPEN);
+                await page.waitForURL(url => new URL(url).pathname === basePath + '/admin');
                 assert.equal((await context.cookies()).find(c => c.name === 'minihub_session').path, basePath + '/');
-                await page.locator('#edit').click();
-                await page.waitForFunction(() => document.querySelector('#title')?.value === '運用日程');
-                assert.equal(new URL(page.url()).pathname, basePath + '/schedules/new');
-                await page.locator('#title').fill('変更済み日程');
-                await page.locator('#saveDraft').click();
-                await page.waitForFunction(() => document.querySelector('#detailTitle')?.textContent === '変更済み日程');
-
-                await page.goto(base + '/schedules');
-                await page.locator('.schedule-card').waitFor();
-                assert.equal(new URL(await page.locator('.schedule-card').getAttribute('href'), origin).pathname, `${basePath}/schedules/${schedule.id}`);
-                await page.locator('[data-period="past"]').click();
-                assert.equal(new URL(page.url()).searchParams.get('period'), 'past');
-                await page.goBack();
-                await page.locator('.schedule-card').waitFor();
-                await page.locator('#newSchedule').click();
-                await page.waitForFunction(() => document.querySelector('#candidates')?.children.length === 2);
-                await page.locator('#title').fill('ブラウザから作成');
-                await page.locator('#saveDraft').click();
-                await page.waitForFunction(() => document.querySelector('#detailTitle')?.textContent === 'ブラウザから作成');
-                await page.locator('#publishDetail').click();
-                await page.waitForFunction(() => state.detail?.schedule.status === 'open');
 
                 await page.goto(base + '/');
                 await page.waitForFunction(() => typeof S !== 'undefined' && S.me?.id === 'admin' && S.ws?.readyState === WebSocket.OPEN);
                 await page.evaluate(() => select('general'));
-                await page.locator('.schedule-message-link').first().waitFor();
-                assert.equal(new URL(await page.locator('.schedule-message-link').first().getAttribute('href'), origin).pathname, `${basePath}/schedules/${schedule.id}`);
-                const popupReady = page.waitForEvent('popup');
-                await page.locator('#activePollSchedules .poll-side-item').filter({hasText: '変更済み日程'}).click();
-                const popup = await popupReady;
-                await popup.waitForLoadState();
-                assert.equal(new URL(popup.url()).pathname, `${basePath}/schedules/${schedule.id}`);
-                await popup.close();
-                await page.locator('#createMenuButton').click();
-                const editorReady = page.waitForEvent('popup');
-                await page.locator('#createSchedule').click();
-                const editor = await editorReady;
-                await editor.waitForFunction(() => document.querySelector('#candidates')?.children.length === 2);
-                assert.equal(new URL(editor.url()).pathname, basePath + '/schedules/new');
-                assert.equal(new URL(editor.url()).searchParams.get('channelId'), 'general');
-                await editor.close();
+                await page.waitForFunction(() => S.channel?.id === 'general' && !document.querySelector('#createPoll').disabled);
+                await page.locator('#createPoll').click();
+                await page.locator('#pollQuestion').fill('運用アンケート');
+                await page.locator('#pollOptions input').nth(0).fill('A');
+                await page.locator('#pollOptions input').nth(1).fill('B');
+                await page.locator('#pollPublish').click();
+                await page.locator('#messages .poll-card').first().waitFor();
+                await page.locator('#activePolls .poll-side-item').filter({hasText: '運用アンケート'}).waitFor();
                 await page.evaluate(() => document.body.append(svgIcon('folder')));
                 // Admin screens live on their own page under the base path.
                 const adminPage = await context.newPage();
@@ -174,7 +140,7 @@ async function waitForService(url, child) {
                 assert(paths.filter(url => url !== '/other/').every(url => url.startsWith(basePath + '/')), `unprefixed request: ${paths}`);
                 assert.deepEqual(errors, []);
                 assert.deepEqual(failures, []);
-                console.log(`PASS ${basePath || '/'}${override ? ' (CLI override)' : ''}: proxy, login return, schedules, cookies, WebSocket and reconnect`);
+                console.log(`PASS ${basePath || '/'}${override ? ' (CLI override)' : ''}: proxy, login return, polls, cookies, WebSocket and reconnect`);
             } finally {
                 await context.close();
                 for (const socket of sockets) socket.destroy();

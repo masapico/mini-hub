@@ -9,23 +9,22 @@ for (const basePath of ['', '/hub', '/apps/team-chat']) {
         const context = {
             window: {}, URL,
             document: {documentElement: {dataset: {basePath}}},
-            location: {origin: 'https://myhost.com', protocol: 'https:', host: 'myhost.com', pathname: basePath + '/schedules/example'},
+            location: {origin: 'https://myhost.com', protocol: 'https:', host: 'myhost.com', pathname: basePath + '/admin'},
         };
         runInNewContext(script, context);
         const urls = context.window.Minihub;
         assert.equal(urls.url('/api/me'), basePath + '/api/me');
-        assert.equal(urls.url('/schedules/new?channelId=team'), basePath + '/schedules/new?channelId=team');
-        assert.equal(urls.path(), '/schedules/example');
+        assert.equal(urls.url('/admin#users/alice'), basePath + '/admin#users/alice');
+        assert.equal(urls.path(), '/admin');
         assert.equal(urls.websocketURL(), `wss://myhost.com${basePath}/api/realtime`);
         context.location.protocol = 'http:';
         assert.equal(urls.websocketURL(), `ws://myhost.com${basePath}/api/realtime`);
         assert.equal(urls.storageKey('preference'), basePath ? `preference:base:${basePath}` : 'preference');
         const requestID = '0123456789abcdef0123456789abcdef';
-        for (const path of ['/schedules', '/schedules?period=past', '/schedules/example?tab=answers#results', '/schedules/new?edit=example',
-            '/admin', '/admin#users/alice', `/oidc/login?authRequestID=${requestID}`]) {
+        for (const path of ['/admin', '/admin#users/alice', `/oidc/login?authRequestID=${requestID}`]) {
             assert.equal(urls.loginReturnURL(basePath + path), basePath + path);
         }
-        for (const next of [null, '', 'https://evil.test', '//evil.test/schedules', '//[', '/another/schedules', basePath + '/schedules-other', basePath + '/schedules/../../outside', basePath + '/schedules/%2e%2e/%2e%2e/outside', basePath + '/schedules/\\evil.test',
+        for (const next of [null, '', 'https://evil.test', '//evil.test/admin', '//[', '/another/admin', basePath + '/schedules', basePath + '/schedules/example?tab=answers', basePath + '/admin/%2e%2e/%2e%2e/outside', basePath + '/admin\\evil.test',
             basePath + '/admin/../outside', basePath + '/administrator',
             basePath + '/oidc/login', basePath + '/oidc/login?authRequestID=../../x', basePath + `/oidc/login?authRequestID=${requestID}&next=https://evil.test`,
             basePath + `/oidc/login?authRequestID=${requestID}#x`, basePath + `/oidc/authorize?client_id=x`, `https://evil.test${basePath}/oidc/login?authRequestID=${requestID}`]) {

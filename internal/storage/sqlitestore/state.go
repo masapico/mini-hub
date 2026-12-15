@@ -73,7 +73,7 @@ func (s *Store) ListMentions(ctx context.Context, user string) ([]domain.Mention
 		return nil, err
 	}
 	// Legacy group mentions intentionally follow current group membership, matching file storage.
-	rows, err := s.read.QueryContext(ctx, `SELECT m.channel_id,m.seq,m.id,m.ts,m.user_id,m.text,m.root,m.mention_ids,m.schedule_id,m.schedule_event,r.read_at
+	rows, err := s.read.QueryContext(ctx, `SELECT m.channel_id,m.seq,m.id,m.ts,m.user_id,m.text,m.root,m.mention_ids,r.read_at
  FROM messages m LEFT JOIN mention_reads r ON r.message_id=m.id AND r.user_id=?
  WHERE m.id IN (SELECT message_id FROM mention_refs WHERE (kind IN ('user','legacy_user') AND target=?) OR (kind='legacy_group' AND target IN (SELECT group_id FROM user_groups WHERE user_id=?))) ORDER BY m.ts_ns DESC,m.id`, user, user, user)
 	if err != nil {
@@ -84,9 +84,9 @@ func (s *Store) ListMentions(ctx context.Context, user string) ([]domain.Mention
 	for rows.Next() {
 		var v domain.Mention
 		var ts string
-		var ids, sch, event, read sql.NullString
+		var ids, read sql.NullString
 		m := &v.Message
-		if err = rows.Scan(&v.ChannelID, &m.Seq, &m.ID, &ts, &m.UserID, &m.Text, &m.ThreadRootSeq, &ids, &sch, &event, &read); err != nil {
+		if err = rows.Scan(&v.ChannelID, &m.Seq, &m.ID, &ts, &m.UserID, &m.Text, &m.ThreadRootSeq, &ids, &read); err != nil {
 			return nil, err
 		}
 		if m.Timestamp, err = time.Parse(time.RFC3339Nano, ts); err != nil {
@@ -96,9 +96,6 @@ func (s *Store) ListMentions(ctx context.Context, user string) ([]domain.Mention
 			if err = json.Unmarshal([]byte(ids.String), &m.MentionUserIDs); err != nil {
 				return nil, err
 			}
-		}
-		if sch.Valid {
-			m.ScheduleRef = &domain.ScheduleReference{ID: sch.String, Event: event.String}
 		}
 		if read.Valid {
 			t, e := time.Parse(time.RFC3339Nano, read.String)
@@ -237,65 +234,6 @@ func (s *Store) GetReactionUsers(ctx context.Context, ch string, seq int64, key 
 			return nil, err
 		}
 		out = append(out, u)
-	}
-	return out, rows.Err()
-}
-
-func insertResponse(ctx context.Context, tx *sql.Tx, id string, r domain.ScheduleResponse) error {
-	if err := checkIDs(id, r.UserID); err != nil {
-		return err
-	}
-	if r.Seq < 1 {
-		return errors.New("invalid response sequence")
-	}
-	b, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO response_events(schedule_id,seq,user_id,data) VALUES(?,?,?,?)", id, r.Seq, r.UserID, string(b))
-	return err
-}
-func (s *Store) AddScheduleResponse(ctx context.Context, id string, r domain.ScheduleResponse) (domain.ScheduleResponse, error) {
-	if err := checkIDs(id, r.UserID); err != nil {
-		return domain.ScheduleResponse{}, err
-	}
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		var err error
-		r.Seq, err = nextSeq(ctx, tx, "schedule", id)
-		if err != nil {
-			return err
-		}
-		r.Version = domain.Version
-		if r.UpdatedAt.IsZero() {
-			r.UpdatedAt = time.Now()
-		}
-		return insertResponse(ctx, tx, id, r)
-	})
-	if err != nil {
-		return domain.ScheduleResponse{}, err
-	}
-	return r, nil
-}
-func (s *Store) ListScheduleResponses(ctx context.Context, id string) ([]domain.ScheduleResponse, error) {
-	if err := checkIDs(id); err != nil {
-		return nil, err
-	}
-	rows, err := s.read.QueryContext(ctx, `SELECT data FROM response_events e WHERE schedule_id=? AND seq=(SELECT MAX(seq) FROM response_events newer WHERE newer.schedule_id=e.schedule_id AND newer.user_id=e.user_id) ORDER BY user_id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []domain.ScheduleResponse{}
-	for rows.Next() {
-		var b []byte
-		var r domain.ScheduleResponse
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &r); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
 	}
 	return out, rows.Err()
 }

@@ -57,7 +57,7 @@ function withdrawnNotice(message) {
 	const box=document.createElement("span");box.className="withdrawn-notice";
 	const mark=document.createElement("span");mark.className="withdrawn-notice-icon";mark.innerHTML=icon("slash-circle");
 	const label=document.createElement("span");
-	label.textContent=message.withdrawnKind==="poll"?"アンケートは取り消されました":message.withdrawnKind==="schedule"?"予定調整は取り消されました":"このメッセージは取り消されました";
+	label.textContent=message.withdrawnKind==="poll"?"アンケートは取り消されました":"このメッセージは取り消されました";
 	box.append(mark,label);return box;
 }
 
@@ -2191,11 +2191,11 @@ const mentionWrap = document.createElement("span");
 mentionWrap.className = "mention-wrap";
 mentionWrap.innerHTML =
     '<button type="button" class="fmt fmt-mention" id="mentionButton" title="メンションを追加" aria-label="メンションを追加">@</button><div class="mention-menu hidden" id="mentionMenu"><div class="mention-search"><input id="mentionSearch" type="search" placeholder="名前またはIDで検索" autocomplete="off" aria-label="メンション候補を検索"></div><div class="mention-options" id="mentionOptions"></div></div>';
-const firstDivider = document.querySelector(".composer .tools .dropdown + .tool-divider");
+const firstDivider = document.querySelector(".composer .tools #createPoll + .tool-divider");
 if (firstDivider) {
     firstDivider.after(mentionWrap);
 } else {
-    document.querySelector(".composer .tools .dropdown")?.after(mentionWrap);
+    document.querySelector(".composer .tools #createPoll")?.after(mentionWrap);
 }
 const aiButton = document.createElement("button");
 aiButton.type = "button";
@@ -2632,39 +2632,6 @@ const mentionsMe = (text, ai = null) => !ai && (
     (S.me?.groups || []).some((id) =>
         new RegExp(`(^|\\s)@group:${id}(?=\\s|$|[.,!?。、！？（])`).test(text),
     ));
-
-function scheduleReference(ref, messageText = "", withdrawn = false) {
-    if (!ref || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(ref.id))
-        return null;
-    const link = document.createElement("a");
-    link.className = "schedule-message-link";
-    link.href = Minihub.url("/schedules/" + encodeURIComponent(ref.id));
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.innerHTML = icon(ref.event === "finalized" ? "calendar-check" : "calendar3");
-    const finalized = ref.event === "finalized",
-        prefix = finalized ? "予定を確定しました: " : "予定調整を公開しました: ";
-    // Announcement text also supplies titles for previously saved messages.
-    let title = messageText.startsWith(prefix) ? messageText.slice(prefix.length) : "";
-    if (finalized)
-        title = title.replace(/（\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}(?:〜\d{2}:\d{2})?)）$/, "");
-    const copy = document.createElement("span");
-    copy.className = "schedule-message-copy";
-    if (title) {
-        const heading = document.createElement("span");
-        heading.className = "schedule-message-title";
-        heading.textContent = title;
-        copy.append(heading);
-    }
-    const action = document.createElement("span");
-    action.className = "schedule-message-action";
-    action.textContent = withdrawn ? "取り消した予定調整を開く" : finalized
-        ? "確定した予定を開く"
-        : "予定調整を開く";
-    copy.append(action);
-    link.append(copy);
-    return link;
-}
 
 loadChannels = async function () {
     if (!S.groups.size) await loadGroups();
@@ -3144,7 +3111,7 @@ render = function () {
             !boundaryJustAdded &&
             !prevMsg.withdrawnAt &&
             !m.withdrawnAt &&
-            !prevMsg.pollRef && !prevMsg.scheduleRef && !m.pollRef && !m.scheduleRef &&
+            !prevMsg.pollRef && !m.pollRef &&
             prevMsg.userId === m.userId &&
             (prevMsg.ai?.id || "") === (m.ai?.id || "") &&
             date - new Date(prevMsg.ts) < 5 * 60 * 1000;
@@ -3183,8 +3150,6 @@ render = function () {
 			const atts = renderAttachments(m.attachments);
 			if (atts) article.querySelector(".text").append(atts);
 		}
-		const scheduleLink = scheduleReference(m.scheduleRef, m.text, !!m.withdrawnAt);
-		if (scheduleLink) article.querySelector(".text").append(document.createElement("br"), scheduleLink);
 		if (m.pollRef && typeof window.pollRenderCard === "function") {
 			const pollHost = document.createElement("div");
 			pollHost.className = "poll-card-host";
@@ -3198,7 +3163,7 @@ render = function () {
 		}
 		if (m.withdrawnAt && typeof replyButton === "function" && T.summaries.get(`${S.channel.id}:${m.seq}`)?.replyCount) actions.append(replyButton(m));
 		const canManageMessage = m.userId === S.me.id || S.me.role === "admin" || (S.channel?.managers || []).includes(S.me.id) && member(S.channel);
-		const canWithdraw = !m.withdrawnAt && !m.pollRef && !m.scheduleRef && canManageMessage;
+		const canWithdraw = !m.withdrawnAt && !m.pollRef && canManageMessage;
 		if (canWithdraw) {
 			const button = document.createElement("button");
 			button.type = "button"; button.className = "btn btn-sm message-withdraw-action"; button.textContent = "取り消す";

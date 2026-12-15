@@ -179,17 +179,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.markMentionRead(w, r, userID, parts[2])
 		return
 	}
-	if path == "api/schedules" {
-		switch r.Method {
-		case http.MethodGet:
-			a.listSchedules(w, r, userID)
-		case http.MethodPost:
-			a.createSchedule(w, r, userID)
-		default:
-			a.methodNotAllowed(w, http.MethodGet, http.MethodPost)
-		}
-		return
-	}
 	if path == "api/polls" {
 		a.polls(w, r, userID)
 		return
@@ -197,46 +186,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "polls" && parts[2] != "" {
 		a.poll(w, r, userID, parts)
 		return
-	}
-	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "schedules" && parts[2] != "" {
-		scheduleID := parts[2]
-		if len(parts) == 3 {
-			switch r.Method {
-			case http.MethodGet:
-				a.getSchedule(w, r, userID, scheduleID)
-			case http.MethodPut:
-				a.updateSchedule(w, r, userID, scheduleID)
-			default:
-				a.methodNotAllowed(w, http.MethodGet, http.MethodPut)
-			}
-			return
-		}
-		if len(parts) == 4 && r.Method == http.MethodPost {
-			if parts[3] == "withdraw" {
-				detail, err := a.service.WithdrawSchedule(r.Context(), userID, scheduleID)
-				if err != nil {
-					a.writeError(w, err)
-				} else {
-					a.writeJSON(w, http.StatusOK, detail)
-				}
-				return
-			}
-			if parts[3] == "restore" {
-				detail, err := a.service.RestoreSchedule(r.Context(), userID, scheduleID)
-				if err != nil {
-					a.writeError(w, err)
-				} else {
-					a.writeJSON(w, http.StatusOK, detail)
-				}
-				return
-			}
-			a.scheduleAction(w, r, userID, scheduleID, parts[3])
-			return
-		}
-		if len(parts) == 5 && parts[3] == "responses" && parts[4] == "me" && r.Method == http.MethodPut {
-			a.setScheduleResponse(w, r, userID, scheduleID)
-			return
-		}
 	}
 	if path == "api/channels" {
 		switch r.Method {

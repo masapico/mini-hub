@@ -80,24 +80,13 @@ rm -f "$cookie_jar"
 | `PUT` | `/api/channels/{id}/messages/{seq}/reactions/{key}` | リアクション追加 |
 | `DELETE` | `/api/channels/{id}/messages/{seq}/reactions/{key}` | リアクション解除 |
 | `PUT` | `/api/channels/{id}/read` | 既読位置更新 |
-| `GET` | `/api/polls?channelId={id}&active=true` | 閲覧可能なアンケートと匿名集計の一覧 |
-| `POST` | `/api/polls` | アンケートの作成・公開。同一 `requestId` の再送は同じアンケートを返す |
-| `GET` | `/api/polls/{id}` | 匿名集計と自分の回答の取得 |
+| `GET` | `/api/polls?channelId={id}&active=true` | 閲覧可能なアンケートと集計の一覧 |
+| `POST` | `/api/polls` | アンケートの作成・公開。同一 `requestId` の再送は同じアンケートを返す。作成者の既読位置は告知の `seq` まで進む |
+| `GET` | `/api/polls/{id}` | 集計と自分の回答の取得（記名式は選択肢ごとの回答者IDを含む） |
 | `POST` | `/api/polls/{id}/withdraw` | アンケートの取り消し |
 | `POST` | `/api/polls/{id}/restore` | アンケートの取り消しを戻す |
 | `PUT` | `/api/polls/{id}/vote` | 自分の回答の作成・変更・取り消し（`revision` は前回回答の連番、初回は0、`optionIds: []` で回答取り消し） |
 | `POST` | `/api/polls/{id}/close` | 作成者または管理者による締切 |
-| `GET` | `/api/schedules?cursor={cursor}&limit=50` | 閲覧可能な予定調整一覧 |
-| `POST` | `/api/schedules` | 予定調整の下書き作成 |
-| `GET` | `/api/schedules/{id}` | 予定、回答、集計の取得 |
-| `PUT` | `/api/schedules/{id}` | 予定調整の編集 |
-| `POST` | `/api/schedules/{id}/publish` | 元チャンネルへ公開 |
-| `POST` | `/api/schedules/{id}/close` | 回答の締切 |
-| `POST` | `/api/schedules/{id}/reopen` | 回答の再開 |
-| `POST` | `/api/schedules/{id}/finalize` | 日程確定と結果投稿 |
-| `POST` | `/api/schedules/{id}/withdraw` | 公開済み予定調整の取り消し |
-| `POST` | `/api/schedules/{id}/restore` | 予定調整の取り消しを戻す |
-| `PUT` | `/api/schedules/{id}/responses/me` | ログインユーザーの回答保存 |
 | `GET` | `/api/admin/webhooks` | Webhook一覧（管理者のみ） |
 | `POST` | `/api/admin/webhooks` | Webhook作成（管理者のみ） |
 | `GET` | `/api/admin/webhooks/{id}` | Webhook詳細（管理者のみ） |
@@ -192,7 +181,7 @@ WebSocketはメッセージ本文ではなく、次のような軽量な更新�
 {"type":"new_message","channelId":"general","seq":42}
 {"type":"message_changed","channelId":"general","seq":42}
 {"type":"reaction_changed","channelId":"general","messageSeq":42}
-{"type":"schedule_changed","channelId":"general","scheduleId":"...","revision":3}
+{"type":"poll_changed","channelId":"general","pollId":"...","revision":3}
 {"type":"channels_changed"}
 ```
 
@@ -208,11 +197,23 @@ WebSocketはメッセージ本文ではなく、次のような軽量な更新�
 
 入力中表示では、クライアントから `typing_start` / `typing_stop` とチャンネルIDを送り、返信入力の場合は対象の `threadRootSeq` も付けます。サーバーは認証済みユーザーIDと接続単位の識別子を付け、同じチャンネルを閲覧できる他ユーザーへ配信します。通常投稿と返信はそれぞれの入力欄に分けて表示され、返信は同じスレッドを開いている場合だけ見えます。入力本文は送信・保存されず、通知が途切れた場合も画面側で約5秒後に表示を消します。
 
-## 予定調整の期間指定
-
-APIは `GET /api/schedules?period=upcoming|past|all` で期間を選べ、省略時は全件です。
-
 接続が切れた場合、画面は2秒後に再接続し、現在表示しているチャネルの最終取得シーケンス以降を `nextAfter` がなくなるまで取得します。
+
+## アンケートAPI
+
+`POST /api/polls` の本文は次のとおりです。`options` は2〜10件、`deadline` は任意（未来の日時）です。`showVoters` を `true` にすると記名式になり、省略または `false` なら匿名です。この設定は作成後に変更できず、同じ `requestId` で異なる値を送ると競合（409）になります。
+
+```json
+{"requestId":"<英数字ID>","channelId":"general","question":"昼食は？","description":"","options":["和食","洋食"],"multiple":false,"showVoters":true,"deadline":null}
+```
+
+`GET /api/polls/{id}` などは次の形を返します。`counts[].voters` は記名式のときだけ含まれる回答者のユーザーIDの一覧です。匿名のアンケートでは、組織管理者を含め誰にも返しません。
+
+```json
+{"poll":{"id":"...","channelId":"general","question":"昼食は？","options":[{"id":"o1","text":"和食"},{"id":"o2","text":"洋食"}],"multiple":false,"showVoters":true,"status":"open","announcementSeq":42,"revision":2},
+ "counts":[{"optionId":"o1","votes":2,"percent":66.7,"voters":["alice","bob"]},{"optionId":"o2","votes":1,"percent":33.3,"voters":["carol"]}],
+ "respondents":3,"totalVotes":3,"myResponse":{"seq":1,"userId":"alice","optionIds":["o1"]},"canVote":true,"acceptingResponses":true}
+```
 
 ## AI連携API
 

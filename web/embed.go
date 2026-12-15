@@ -9,24 +9,23 @@ import (
 	"strings"
 )
 
-//go:embed index.html login.html schedule.html admin.html favicon.ico favicon.svg css js vendor
+//go:embed index.html login.html admin.html favicon.ico favicon.svg css js vendor
 var files embed.FS
 
-var pages = template.Must(template.ParseFS(files, "index.html", "login.html", "schedule.html", "admin.html"))
+var pages = template.Must(template.ParseFS(files, "index.html", "login.html", "admin.html"))
 
 type Authenticator interface {
 	Authenticate(*http.Request) (string, error)
 }
 
 type handler struct {
-	auth         Authenticator
-	static       http.Handler
-	indexPage    []byte
-	loginPage    []byte
-	schedulePage []byte
-	adminPage    []byte
-	basePath     string
-	settings     Options
+	auth      Authenticator
+	static    http.Handler
+	indexPage []byte
+	loginPage []byte
+	adminPage []byte
+	basePath  string
+	settings  Options
 }
 
 type Options struct {
@@ -70,14 +69,13 @@ func Handler(auth Authenticator, options ...Options) http.Handler {
 		settings.IsAdmin = options[0].IsAdmin
 	}
 	return &handler{
-		basePath:     settings.BasePath,
-		settings:     settings,
-		auth:         auth,
-		static:       http.FileServer(http.FS(files)),
-		indexPage:    renderPage("index.html", settings),
-		loginPage:    renderPage("login.html", settings),
-		schedulePage: renderPage("schedule.html", settings),
-		adminPage:    renderPage("admin.html", settings),
+		basePath:  settings.BasePath,
+		settings:  settings,
+		auth:      auth,
+		static:    http.FileServer(http.FS(files)),
+		indexPage: renderPage("index.html", settings),
+		loginPage: renderPage("login.html", settings),
+		adminPage: renderPage("admin.html", settings),
 	}
 }
 
@@ -154,19 +152,6 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		servePage(w, r, h.adminPage)
-		return
-	}
-	if r.URL.Path == "/schedules" || r.URL.Path == "/schedules/new" || strings.HasPrefix(r.URL.Path, "/schedules/") {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if _, err := h.auth.Authenticate(r); err != nil {
-			http.Redirect(w, r, h.basePath+"/login?next="+url.QueryEscape(h.basePath+r.URL.RequestURI()), http.StatusFound)
-			return
-		}
-		servePage(w, r, h.schedulePage)
 		return
 	}
 	h.static.ServeHTTP(w, r)
