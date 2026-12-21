@@ -639,7 +639,7 @@ func TestNotificationCenterDefaultsToMentionsAndReadSuccessIsSilent(t *testing.T
 	if !strings.Contains(script, `$("notificationCenter").addEventListener("show.bs.offcanvas"`) ||
 		!strings.Contains(script, `$("mentionTab").click();`) ||
 		!strings.Contains(script, `localStorage.removeItem(notificationStorageKey())`) ||
-		!strings.Contains(script, `window.confirm("通知をすべてクリアしますか？")`) {
+		!strings.Contains(script, `"通知をすべてクリアしますか？"`) {
 		t.Fatal("opening the notification center does not select the mention tab")
 	}
 	for _, unwanted := range []string{`note("既読にしました")`, `note("ここまで既読にしました")`} {

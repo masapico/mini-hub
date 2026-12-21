@@ -115,6 +115,9 @@ function renderThreadMention(picker) {
         const avatar = document.createElement("span"), copy = document.createElement("span"),
             name = document.createElement("b"), id = document.createElement("small");
         avatar.className = "mini";
+        if (picker.kind !== "ai" && typeof window.avatarToneClass === "function") {
+            avatar.classList.add(window.avatarToneClass(user.id));
+        }
         avatar.textContent = picker.kind === "ai" ? "🤖" : ini(user.name);
         name.textContent = user.name;
         id.textContent = `@${user.id}`;

@@ -789,9 +789,40 @@
         window.addEventListener("dragend", clear);
     }
 
+    function widthStorageKey() {
+        return typeof Minihub !== "undefined" && Minihub.storageKey
+            ? Minihub.storageKey("minihub_canvas_width")
+            : "minihub_canvas_width";
+    }
+
     function setupResizer() {
         const resizer = $("aiCanvasResizer");
         if (!resizer) return;
+
+        const minWidth = 320;
+        const maxWidth = 800;
+        const storageKeyName = widthStorageKey();
+
+        try {
+            const savedWidth = localStorage.getItem(storageKeyName);
+            if (savedWidth) {
+                const parsed = parseInt(savedWidth, 10);
+                if (Number.isFinite(parsed) && parsed >= minWidth && parsed <= maxWidth) {
+                    document.documentElement.style.setProperty("--canvas-width", `${parsed}px`);
+                }
+            }
+        } catch {}
+
+        const applyWidth = (widthPx) => {
+            const clamped = Math.max(minWidth, Math.min(maxWidth, widthPx));
+            document.documentElement.style.setProperty("--canvas-width", `${clamped}px`);
+            try { localStorage.setItem(storageKeyName, `${clamped}px`); } catch {}
+        };
+
+        const resetWidth = () => {
+            document.documentElement.style.setProperty("--canvas-width", "var(--canvas-default-width)");
+            try { localStorage.removeItem(storageKeyName); } catch {}
+        };
 
         let startX = 0;
         let startWidth = 0;
@@ -799,7 +830,7 @@
         const onMouseMove = (e) => {
             if (!State.resizing) return;
             const delta = startX - e.clientX;
-            const newWidth = Math.max(320, Math.min(800, startWidth + delta));
+            const newWidth = Math.max(minWidth, Math.min(maxWidth, startWidth + delta));
             document.documentElement.style.setProperty("--canvas-width", `${newWidth}px`);
         };
 
@@ -809,6 +840,8 @@
             resizer.classList.remove("is-resizing");
             window.removeEventListener("mousemove", onMouseMove);
             window.removeEventListener("mouseup", onMouseUp);
+            const finalPx = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--canvas-width"), 10);
+            if (Number.isFinite(finalPx)) applyWidth(finalPx);
         };
 
         resizer.addEventListener("mousedown", (e) => {
@@ -822,8 +855,20 @@
             window.addEventListener("mouseup", onMouseUp);
         });
 
-        resizer.addEventListener("dblclick", () => {
-            document.documentElement.style.setProperty("--canvas-width", "var(--canvas-default-width)");
+        resizer.addEventListener("dblclick", resetWidth);
+        resizer.addEventListener("keydown", (e) => {
+            const panel = $("aiCanvasPanel");
+            const current = panel ? Math.round(panel.getBoundingClientRect().width) : 440;
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                applyWidth(current + 24);
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                applyWidth(current - 24);
+            } else if (e.key === "Home" || e.key === "Enter") {
+                e.preventDefault();
+                resetWidth();
+            }
         });
     }
 
@@ -843,8 +888,16 @@
             closeBtn.onclick = () => toggleCanvas(false);
         }
         if (resetBtn) {
-            resetBtn.onclick = () => {
-                if (confirm("会話履歴をリセットして、新しい会話を開始しますか？")) {
+            resetBtn.onclick = async () => {
+                const ok = typeof window.confirmAction === "function"
+                    ? await window.confirmAction({
+                        title: "新しい会話を開始",
+                        message: "会話履歴をリセットして、新しい会話を開始しますか？",
+                        confirmLabel: "リセットする",
+                        danger: true,
+                    })
+                    : confirm("会話履歴をリセットして、新しい会話を開始しますか？");
+                if (ok) {
                     State.messages = [];
                     saveMessages([]);
                     renderAllMessages();
@@ -886,11 +939,18 @@
         }
         setupDropZone();
 
-        // Shortcut: Ctrl/Cmd + Shift + A to toggle
+        // Shortcut: Ctrl/Cmd + Shift + A to toggle, Esc to close when open
         window.addEventListener("keydown", (e) => {
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "A" || e.key === "a")) {
                 e.preventDefault();
                 toggleCanvas();
+                return;
+            }
+            if (State.open && e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
+                if (document.querySelector(".modal.show, .offcanvas.show")) return;
+                e.preventDefault();
+                toggleCanvas(false);
+                $("aiCanvasToggle")?.focus();
             }
         });
 

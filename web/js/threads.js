@@ -88,51 +88,96 @@ updateThreadEditorAppearance = installRichEditor($("threadInput"), {
     sync: syncThreadEditorState,
 });
 $("threadLinkButton").onclick = () => openEditorLink($("threadInput"));
+async function stageThreadFiles(files) {
+    if (!files || !files.length) return;
+    if (!T.current) {
+        note("スレッドを開いてください", true);
+        return;
+    }
+    if ((T.stagedAttachments.length + files.length) > 5) {
+        note("添付できるファイルは最大5件までです", true);
+        return;
+    }
+    for (const f of files) {
+        if (!isAllowedAttachmentFile(f.name)) {
+            note(`未対応のファイル形式です: ${f.name}（Office文書、PDF、テキスト/データ形式のみ対応）`, true);
+            return;
+        }
+        if (f.size > 20 * 1024 * 1024) {
+            note(`ファイルサイズが20MBを超えています: ${f.name}`, true);
+            return;
+        }
+    }
+    const currentTotal = T.stagedAttachments.reduce((sum, a) => sum + (a.size || 0), 0);
+    const newTotal = files.reduce((sum, f) => sum + f.size, 0);
+    if (currentTotal + newTotal > 50 * 1024 * 1024) {
+        note("添付ファイルの合計サイズは50MB以下にしてください", true);
+        return;
+    }
+    $("threadAttachButton").disabled = true;
+    try {
+        for (const f of files) {
+            const att = await uploadAttachment(T.current.channel, f);
+            T.stagedAttachments.push(att);
+        }
+    } catch (err) {
+        note(err.message, true);
+    } finally {
+        $("threadAttachButton").disabled = false;
+        renderThreadStagedAttachments();
+        syncThreadEditorState();
+    }
+}
 if ($("threadAttachButton") && $("threadAttachFileInput")) {
     $("threadAttachButton").onclick = () => $("threadAttachFileInput").click();
     $("threadAttachFileInput").onchange = async (event) => {
         const files = Array.from(event.target.files || []);
         event.target.value = "";
-        if (!files.length) return;
-        if (!T.current) {
-            note("スレッドを開いてください", true);
-            return;
-        }
-        if ((T.stagedAttachments.length + files.length) > 5) {
-            note("添付できるファイルは最大5件までです", true);
-            return;
-        }
-        for (const f of files) {
-            if (!isAllowedAttachmentFile(f.name)) {
-                note(`未対応のファイル形式です: ${f.name}（Office文書、PDF、テキスト/データ形式のみ対応）`, true);
-                return;
-            }
-            if (f.size > 20 * 1024 * 1024) {
-                note(`ファイルサイズが20MBを超えています: ${f.name}`, true);
-                return;
-            }
-        }
-        const currentTotal = T.stagedAttachments.reduce((sum, a) => sum + (a.size || 0), 0);
-        const newTotal = files.reduce((sum, f) => sum + f.size, 0);
-        if (currentTotal + newTotal > 50 * 1024 * 1024) {
-            note("添付ファイルの合計サイズは50MB以下にしてください", true);
-            return;
-        }
-        $("threadAttachButton").disabled = true;
-        try {
-            for (const f of files) {
-                const att = await uploadAttachment(T.current.channel, f);
-                T.stagedAttachments.push(att);
-            }
-        } catch (err) {
-            note(err.message, true);
-        } finally {
-            $("threadAttachButton").disabled = false;
-            renderThreadStagedAttachments();
-            syncThreadEditorState();
-        }
+        await stageThreadFiles(files);
     };
 }
+(() => {
+    const panel = $("threadPanel");
+    const box = panel?.querySelector(".thread-editor-box");
+    if (!panel || !box) return;
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    let depth = 0;
+    const clear = () => { depth = 0; box.classList.remove("is-dragover"); };
+    panel.addEventListener("dragenter", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth++;
+        box.classList.add("is-dragover");
+    });
+    panel.addEventListener("dragover", (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+    });
+    panel.addEventListener("dragleave", (e) => {
+        if (!hasFiles(e)) return;
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) box.classList.remove("is-dragover");
+    });
+    panel.addEventListener("drop", async (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        clear();
+        const files = Array.from(e.dataTransfer.files || []);
+        if (!files.length) return;
+        const text = $("threadInput").value;
+        if (!textHasAIMention(text)) {
+            note("ファイルを添付するには、先に @ai: でAIをメンションしてください", "warning", false);
+            return;
+        }
+        if (countAIMentions(text) > 1) {
+            note("AIへのメンションは1メッセージにつき1件のみ指定できます", "warning", false);
+            return;
+        }
+        await stageThreadFiles(files);
+    });
+    window.addEventListener("dragend", clear);
+})();
 
 function absorbThreadSummaries(path, page) {
     const match = path.match(/^\/api\/channels\/([^/]+)\/(messages|thread-summaries)(?:\?|$)/);
@@ -303,11 +348,14 @@ function threadMessage(message) {
     }
     article.append(head,text);
     const actions = message.threadRootSeq && !message.withdrawnAt ? reactionBar(message.seq) : null;
-    if (actions) article.append(actions);
+    if (actions) {
+        if (typeof window.createMessageCopyButton === "function") actions.append(window.createMessageCopyButton(message));
+        article.append(actions);
+    }
     if ((message.withdrawnKind==="message" || !message.withdrawnAt) && (message.userId === S.me.id || S.me.role === "admin" || (S.channel?.managers || []).includes(S.me.id) && member(S.channel))) {
         const restoring=!!message.withdrawnAt;
         const button=document.createElement("button");button.type="button";button.className=restoring?"btn btn-sm message-withdraw-action message-restore-action":"btn btn-sm message-withdraw-action";button.textContent=restoring?"取り消しを戻す":"取り消す";
-        button.onclick=async()=>{if(!confirm(restoring?"取り消しを戻し、元のメッセージを再表示しますか？":"この投稿を取り消しますか？ 元の内容は保存されます。"))return;button.disabled=true;try{const updated=await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${message.seq}/${restoring?"restore":"withdraw"}`,{method:"POST"});if(T.current){if(T.current.parent?.seq===message.seq)T.current.parent=updated;T.current.messages=T.current.messages.map(m=>m.seq===message.seq?updated:m);renderThread(T.current)}}catch(e){button.disabled=false;note(e.message,true)}};
+        button.onclick=async()=>{const prompt=restoring?{title:"取り消しを戻す",message:"取り消しを戻し、元のメッセージを再表示しますか？",confirmLabel:"元に戻す"}:{title:"投稿の取り消し",message:"この投稿を取り消しますか？ 元の内容は保存されます。",confirmLabel:"取り消す",danger:true};const ok=typeof window.confirmAction==="function"?await window.confirmAction(prompt):confirm(prompt.message);if(!ok)return;button.disabled=true;try{const updated=await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${message.seq}/${restoring?"restore":"withdraw"}`,{method:"POST"});if(T.current){if(T.current.parent?.seq===message.seq)T.current.parent=updated;T.current.messages=T.current.messages.map(m=>m.seq===message.seq?updated:m);renderThread(T.current)}}catch(e){button.disabled=false;note(e.message,true)}};
         // Inside the action bar so it shares the hover toolbar instead of adding a row.
         (actions || article).append(button);
     }
@@ -530,6 +578,7 @@ async function showThreadList(channel = "", append = false) {
     for(const id of ["noticeList","mentionList","moreMentions"])$(id).classList.add("hidden");
     for(const id of ["noticeTab","mentionTab"])$(id).classList.remove("active");
     $("threadTab").classList.add("active");
+    if (typeof window.setNotificationTabAria === "function") window.setNotificationTabAria("threadTab");
     if(!append)host.textContent="返信の更新を読み込んでいます…";
     try{
         const base=channel ? `/api/channels/${encodeURIComponent(channel)}/threads?participating=true&` : "/api/threads?participating=true&";
@@ -794,6 +843,29 @@ function initThreadResize() {
             localStorage.removeItem("minihub_thread_width");
             previousWidth = null;
             updateExpandIcon(false);
+        });
+
+        resizer.addEventListener("keydown", (e) => {
+            if (window.innerWidth <= 1050) return;
+            const current = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--thread-width"), 10) || defaultWidth;
+            const maxWidth = Math.max(minWidth, window.innerWidth - 480);
+            if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                const next = Math.min(Math.max(current + 24, minWidth), maxWidth);
+                setWidth(next);
+                updateExpandIcon(next >= 650);
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                const next = Math.min(Math.max(current - 24, minWidth), maxWidth);
+                setWidth(next);
+                updateExpandIcon(next >= 650);
+            } else if (e.key === "Home" || e.key === "Enter") {
+                e.preventDefault();
+                document.documentElement.style.setProperty("--thread-width", "var(--thread-default-width)");
+                localStorage.removeItem("minihub_thread_width");
+                previousWidth = null;
+                updateExpandIcon(false);
+            }
         });
     }
 }

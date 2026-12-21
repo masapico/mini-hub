@@ -4,15 +4,30 @@ const optionHost=$("pollOptions");
 let loadToken=0,createRequestID="",sidebarChannelID="",voterTooltipSeq=0;
 const MAX_VOTER_NAMES=20;
 function closeCreateModal(){const id=createRequestID;createModal.hide();setTimeout(()=>{if(createRequestID===id)createModal.hide()},800)}
+function syncOptionRemoveButtons(){
+  const disabled=optionHost.children.length<=2;
+  for(const btn of optionHost.querySelectorAll("button"))btn.disabled=disabled;
+}
+function updateVisibilityNote(){
+  const noteEl=$("pollVisibilityNote");
+  if(!noteEl)return;
+  noteEl.textContent=$("pollShowVoters")?.checked
+    ?"各選択肢の回答者名がチャンネルのメンバーに表示されます。集計は回答前から公開されます。"
+    :"回答者名は公開されません。集計は回答前から公開されます。";
+}
+function askConfirm(opts){
+  return typeof window.confirmAction==="function"?window.confirmAction(opts):Promise.resolve(window.confirm(opts.message));
+}
 function optionInput(value=""){
   const row=document.createElement("div");row.className="poll-option-edit input-group mt-2";
   const input=document.createElement("input");input.className="form-control";input.maxLength=100;input.required=true;input.placeholder=`選択肢 ${optionHost.children.length+1}`;input.value=value;
-  const remove=document.createElement("button");remove.type="button";remove.className="btn btn-outline-secondary";remove.textContent="削除";remove.onclick=()=>{if(optionHost.children.length>2)row.remove();};row.append(input,remove);optionHost.append(row);
+  const remove=document.createElement("button");remove.type="button";remove.className="btn btn-outline-secondary";remove.textContent="削除";remove.onclick=()=>{if(optionHost.children.length>2){row.remove();syncOptionRemoveButtons();}};row.append(input,remove);optionHost.append(row);syncOptionRemoveButtons();
 }
 function canCreate(){return !!S.channel&&member(S.channel)}
-function openCreate(){if(!canCreate())return;createRequestID=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");$("pollForm").reset();optionHost.replaceChildren();optionInput();optionInput();$("pollCreateError").textContent="";createModal.show();$("pollQuestion").focus();}
+function openCreate(){if(!canCreate())return;createRequestID=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");$("pollForm").reset();optionHost.replaceChildren();optionInput();optionInput();syncOptionRemoveButtons();updateVisibilityNote();$("pollCreateError").textContent="";createModal.show();$("pollQuestion").focus();}
 $("createPoll").onclick=openCreate;
 $("addPollOption").onclick=()=>{if(optionHost.children.length<10)optionInput()};
+$("pollShowVoters")?.addEventListener("change",updateVisibilityNote);
 $("pollForm").onsubmit=async event=>{
   event.preventDefault();if(!canCreate())return;
   const button=$("pollPublish");button.disabled=true;$("pollCreateError").textContent="";
@@ -62,7 +77,7 @@ function drawCard(host,d){
   if(p.status==="withdrawn"){
     card.classList.add("poll-withdrawn");
     card.append(text("div","アンケートは取り消されました","poll-withdrawn-label"));
-    if(d.canRestore){const button=text("button","取り消しを戻す","btn btn-outline-secondary btn-sm");button.type="button";button.onclick=async()=>{if(!confirm("取り消しを戻し、アンケートを再表示しますか？"))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/restore",{method:"POST"}));refreshSidebar()}catch(e){button.disabled=false;note(e.message,true)}};card.append(button)}
+    if(d.canRestore){const button=text("button","取り消しを戻す","btn btn-outline-secondary btn-sm");button.type="button";button.onclick=async()=>{if(!await askConfirm({title:"取り消しを戻す",message:"取り消しを戻し、アンケートを再表示しますか？",confirmLabel:"元に戻す"}))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/restore",{method:"POST"}));refreshSidebar()}catch(e){button.disabled=false;note(e.message,true)}};card.append(button)}
     host.append(card);return;
   }
   const head=document.createElement("div");head.className="poll-card-head";const badges=document.createElement("span");badges.className="poll-badges";const mode=text("span",p.showVoters?"記名":"匿名","poll-mode"+(p.showVoters?" poll-mode-named":""));mode.title=p.showVoters?"回答者名がチャンネルのメンバーに表示されます":"回答者名は誰にも表示されません";badges.append(mode,text("span",pollOpen(d)?"受付中":"終了","poll-status"));head.append(text("strong",p.question),badges);card.append(head);
@@ -87,7 +102,7 @@ function drawCard(host,d){
   if(d.myResponse&&d.canVote&&pollOpen(d)){
     const clearBtn=text("button","回答を取り消す","btn btn-outline-secondary btn-sm");clearBtn.type="button";
     clearBtn.onclick=async()=>{
-      if(!confirm("回答を取り消しますか？"))return;
+      if(!await askConfirm({title:"回答を取り消す",message:"回答を取り消しますか？",confirmLabel:"取り消す",danger:true}))return;
       submit.disabled=true;clearBtn.disabled=true;error.textContent="";
       try{const next=await api("/api/polls/"+encodeURIComponent(p.id)+"/vote",{method:"PUT",body:JSON.stringify({revision:d.myResponse.seq,optionIds:[]})});drawCard(host,next);refreshSidebar()}
       catch(err){error.textContent=err.message;submit.disabled=false;clearBtn.disabled=false;if(err.message.includes("更新"))renderCard(host,p.id)}
@@ -100,7 +115,7 @@ function drawCard(host,d){
   if(p.multiple)card.append(text("div","複数選択のため割合の合計は100%を超えることがあります。","muted small"));
   const actions=document.createElement("div");actions.className="poll-manage-actions";
   if(d.canManage&&pollOpen(d)){const close=text("button","アンケートを締め切る","btn btn-outline-secondary btn-sm");close.type="button";close.onclick=async()=>{close.disabled=true;try{const next=await api("/api/polls/"+encodeURIComponent(p.id)+"/close",{method:"POST",body:JSON.stringify({revision:p.revision})});drawCard(host,next)}catch(e){error.textContent=e.message;close.disabled=false}};actions.append(close)}
-  if(d.canWithdraw){const button=text("button","アンケートを取り消す","btn btn-outline-danger btn-sm");button.type="button";button.onclick=async()=>{if(!confirm("アンケートを取り消しますか？ 回答の受付を終了し、元の内容は保存されます。"))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/withdraw",{method:"POST"}));refreshSidebar()}catch(e){error.textContent=e.message;button.disabled=false}};actions.append(button)}
+  if(d.canWithdraw){const button=text("button","アンケートを取り消す","btn btn-outline-danger btn-sm");button.type="button";button.onclick=async()=>{if(!await askConfirm({title:"アンケートを取り消す",message:"アンケートを取り消しますか？ 回答の受付を終了し、元の内容は保存されます。",confirmLabel:"取り消す",danger:true}))return;button.disabled=true;try{drawCard(host,await api("/api/polls/"+encodeURIComponent(p.id)+"/withdraw",{method:"POST"}));refreshSidebar()}catch(e){error.textContent=e.message;button.disabled=false}};actions.append(button)}
   if(actions.childElementCount)card.append(actions);
   host.append(card);
 }

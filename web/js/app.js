@@ -12,6 +12,8 @@ const S = {
 		managedAIAccounts: [],
 		selectedAIID: "",
 		stagedAttachments: [],
+		sending: false,
+		unreadWhileScrolledUp: false,
     },
     $ = (x) => document.getElementById(x),
     nameSegmenter = typeof Intl.Segmenter === "function"
@@ -195,6 +197,97 @@ function renderStagedAttachments() {
         host.append(chip);
     }
 }
+function avatarToneClass(id) {
+    const text = String(id || "");
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+        hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+    }
+    return `avatar-tone-${hash % 6}`;
+}
+window.avatarToneClass = avatarToneClass;
+
+function confirmAction({ title = "確認", message = "", confirmLabel = "実行する", cancelLabel = "キャンセル", danger = false } = {}) {
+    const modalEl = $("confirmActionModal");
+    if (!modalEl || typeof bootstrap === "undefined" || !bootstrap.Modal) {
+        return Promise.resolve(window.confirm(message));
+    }
+    $("confirmActionTitle").textContent = title;
+    $("confirmActionMessage").textContent = message;
+    const cancelBtn = $("confirmActionCancel");
+    const okBtn = $("confirmActionOk");
+    cancelBtn.textContent = cancelLabel;
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger
+        ? "btn btn-danger dads-button dads-button--danger"
+        : "btn btn-primary dads-button dads-button--primary";
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            okBtn.removeEventListener("click", onConfirm);
+            modalEl.removeEventListener("hidden.bs.modal", onHidden);
+            resolve(result);
+        };
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        const onConfirm = () => {
+            finish(true);
+            modal.hide();
+        };
+        const onHidden = () => finish(false);
+        okBtn.addEventListener("click", onConfirm);
+        modalEl.addEventListener("hidden.bs.modal", onHidden, { once: true });
+        modal.show();
+    });
+}
+window.confirmAction = confirmAction;
+
+function createMessageCopyButton(message) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm message-copy-action";
+    button.title = "メッセージをコピー";
+    button.setAttribute("aria-label", "メッセージをコピー");
+    button.append(svgIcon("copy"));
+    button.onclick = async () => {
+        const textToCopy = messageDisplayText(message);
+        let ok = false;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(textToCopy);
+                ok = true;
+            }
+        } catch (_) {}
+        if (!ok) ok = fallbackCopyText(textToCopy);
+        if (ok) {
+            note("メッセージをコピーしました", false, false);
+            button.replaceChildren(svgIcon("check"));
+            button.classList.add("copied");
+            setTimeout(() => {
+                if (!button.isConnected) return;
+                button.replaceChildren(svgIcon("copy"));
+                button.classList.remove("copied");
+            }, 1500);
+        } else {
+            note("コピーできませんでした", true, false);
+        }
+    };
+    return button;
+}
+window.createMessageCopyButton = createMessageCopyButton;
+
+const isMacPlatform = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+const shortcutMod = isMacPlatform ? "⌘" : "Ctrl";
+document.querySelectorAll(".composer-shortcut-hint").forEach((el) => {
+    el.textContent = el.dataset.shortcutScope === "main"
+        ? `${shortcutMod}+Enter で送信 · Enter で改行 · ${shortcutMod}+K でチャンネル切替`
+        : `${shortcutMod}+Enter で送信 · Enter で改行`;
+});
+if ($("channelSearch")) {
+    $("channelSearch").placeholder = `チャンネルを検索 (${shortcutMod}+K)`;
+}
+
 function note(x, e = false, store = true) {
     const type = typeof e === "string" ? e : e ? "danger" : "success";
     if (store) storeLocalNotification(x, type);
@@ -875,7 +968,7 @@ function syncEditorState() {
     }
 
     const sendBtn = $("send");
-    sendBtn.disabled = editor.disabled || !text.trim() || over || attachWithoutAI || multiAI;
+    sendBtn.disabled = editor.disabled || !text.trim() || S.sending || over || attachWithoutAI || multiAI;
     if (multiAI) {
         sendBtn.title = "AIへのメンションは1メッセージにつき1件のみ指定できます";
     } else if (attachWithoutAI) {
@@ -1218,6 +1311,7 @@ $("logout").onclick = async () => {
     }
 };
 async function send() {
+    if (S.sending || !S.channel) return;
     let text = $("input").value.trim();
     if (!text) return;
     if (textEncoder.encode(text).length > MAX_MESSAGE_BYTES) {
@@ -1234,6 +1328,10 @@ async function send() {
         return;
     }
     const channelID = S.channel.id;
+    const sendBtn = $("send");
+    S.sending = true;
+    sendBtn.disabled = true;
+    sendBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>送信中…';
     try {
         const message = await api(
             `/api/channels/${channelID}/messages`,
@@ -1243,7 +1341,6 @@ async function send() {
         S.stagedAttachments = [];
         renderStagedAttachments();
         $("input").value = "";
-        syncEditorState();
 		advanceLocalRead(channelID, message.seq);
 		api(`/api/channels/${encodeURIComponent(channelID)}/read`, {
 			method: "PUT",
@@ -1251,20 +1348,25 @@ async function send() {
 		}).catch((error) =>
 			note(`メッセージは送信されましたが、既読状態を更新できません: ${error.message}`, true),
 		);
+        S.unreadWhileScrolledUp = false;
         focusMessage(message.seq, channelID);
         catchup();
     } catch (x) {
         note(x.message, true);
+    } finally {
+        S.sending = false;
+        sendBtn.textContent = "送信";
+        syncEditorState();
     }
 }
 $("send").onclick = send;
 $("input").onkeydown = (e) => {
     if (handleMentionEditorBackspaceDelete(e, editor)) return;
-    if (e.ctrlKey && e.key === "Enter") {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
         send();
     }
-    if (e.ctrlKey && e.key.toLowerCase() === "b") {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         applyEditorFormat("bold");
     }
@@ -1288,11 +1390,8 @@ editor.addEventListener("mouseup", () => {
     updateFormatButtons();
 });
 editor.addEventListener("paste", handleEditorPaste);
-$("attachButton").onclick = () => $("attachFileInput").click();
-$("attachFileInput").onchange = async (event) => {
-    const files = Array.from(event.target.files || []);
-    event.target.value = "";
-    if (!files.length) return;
+async function stageChannelFiles(files) {
+    if (!files || !files.length) return;
     if (!S.channel) {
         note("チャンネルを選択してください", true);
         return;
@@ -1330,12 +1429,71 @@ $("attachFileInput").onchange = async (event) => {
         renderStagedAttachments();
         syncEditorState();
     }
+}
+$("attachButton").onclick = () => $("attachFileInput").click();
+$("attachFileInput").onchange = async (event) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    await stageChannelFiles(files);
 };
+(() => {
+    const box = document.querySelector(".composer .box");
+    const stage = document.querySelector(".messages-stage");
+    if (!box) return;
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    let depth = 0;
+    const clear = () => { depth = 0; box.classList.remove("is-dragover"); };
+    const onEnter = (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth++;
+        box.classList.add("is-dragover");
+    };
+    const onOver = (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+    };
+    const onLeave = (e) => {
+        if (!hasFiles(e)) return;
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) box.classList.remove("is-dragover");
+    };
+    const onDrop = async (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        clear();
+        const files = Array.from(e.dataTransfer.files || []);
+        if (!files.length) return;
+        const text = editorValue();
+        if (!textHasAIMention(text)) {
+            note("ファイルを添付するには、先に @ai: でAIをメンションしてください", "warning", false);
+            return;
+        }
+        if (countAIMentions(text) > 1) {
+            note("AIへのメンションは1メッセージにつき1件のみ指定できます", "warning", false);
+            return;
+        }
+        await stageChannelFiles(files);
+    };
+    for (const target of [box, stage].filter(Boolean)) {
+        target.addEventListener("dragenter", onEnter);
+        target.addEventListener("dragover", onOver);
+        target.addEventListener("dragleave", onLeave);
+        target.addEventListener("drop", onDrop);
+    }
+    window.addEventListener("dragend", clear);
+})();
 $("join").onclick = async () => {
     const channelID = S.channel?.id;
     if (!channelID || S.channelActionBusy) return;
     const action = directMember(S.channel) ? "leave" : "join";
-    if (action === "leave" && !confirm(`「${S.channel.name || S.channel.id}」から退出しますか？ 退出後も公開チャンネルなので、いつでも再参加できます。`)) return;
+    if (action === "leave" && !await confirmAction({
+        title: "チャンネルを退出",
+        message: `「${S.channel.name || S.channel.id}」から退出しますか？ 退出後も公開チャンネルなので、いつでも再参加できます。`,
+        confirmLabel: "退出する",
+        danger: true,
+    })) return;
     S.channelActionBusy = true;
     renderChannelAction();
     try {
@@ -1479,8 +1637,20 @@ async function openMention(mention) {
     }
 }
 
+function setNotificationTabAria(activeID) {
+    for (const id of ["noticeTab", "threadTab", "mentionTab"]) {
+        const el = $(id);
+        if (!el) continue;
+        const active = id === activeID;
+        el.setAttribute("aria-selected", String(active));
+        el.tabIndex = active ? 0 : -1;
+    }
+}
+window.setNotificationTabAria = setNotificationTabAria;
+
 $("noticeTab").onclick = () => {
     $("noticeTab").classList.add("active"); $("mentionTab").classList.remove("active");
+    setNotificationTabAria("noticeTab");
     $("noticeActions").classList.remove("hidden");
     $("noticeList").classList.remove("hidden"); $("mentionList").classList.add("hidden"); $("moreMentions").classList.add("hidden");
     for (const item of S.localNotifications) item.seen = true;
@@ -1488,12 +1658,28 @@ $("noticeTab").onclick = () => {
 };
 $("mentionTab").onclick = () => {
     $("mentionTab").classList.add("active"); $("noticeTab").classList.remove("active");
+    setNotificationTabAria("mentionTab");
     $("noticeActions").classList.add("hidden");
     $("mentionList").classList.remove("hidden"); $("noticeList").classList.add("hidden");
     $("moreMentions").classList.toggle("hidden", !S.mentionCursor);
 };
-$("clearNotifications").onclick = () => {
-    if (!S.localNotifications.length || !window.confirm("通知をすべてクリアしますか？")) return;
+$("notificationCenter").querySelector('[role="tablist"]')?.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const tabs = ["noticeTab", "threadTab", "mentionTab"].map((id) => $(id)).filter(Boolean);
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    event.preventDefault();
+    const next = tabs[(idx + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    next.click();
+    next.focus();
+});
+$("clearNotifications").onclick = async () => {
+    if (!S.localNotifications.length || !await confirmAction({
+        title: "通知をクリア",
+        message: "通知をすべてクリアしますか？",
+        confirmLabel: "クリアする",
+        danger: true,
+    })) return;
     S.localNotifications = [];
     try { localStorage.removeItem(notificationStorageKey()); } catch (_) {}
     renderNotificationCenter();
@@ -1501,7 +1687,12 @@ $("clearNotifications").onclick = () => {
 if ($("clearAllNotificationsBtn")) {
     $("clearAllNotificationsBtn").onclick = async () => {
         if (!S.localNotifications.length && !S.mentionUnread) return;
-        if (!window.confirm("すべての通知と未読メンションをクリアしますか？")) return;
+        if (!await confirmAction({
+            title: "すべての通知をクリア",
+            message: "すべての通知と未読メンションをクリアしますか？",
+            confirmLabel: "すべてクリア",
+            danger: true,
+        })) return;
         S.localNotifications = [];
         try { localStorage.removeItem(notificationStorageKey()); } catch (_) {}
         const unreadMentions = (S.mentions || []).filter((m) => !m.readAt);
@@ -1798,6 +1989,23 @@ function reactionBar(messageSeq) {
         bar.append(wrap);
     }
     if (member(S.channel)) {
+        const quickBar = document.createElement("span");
+        quickBar.className = "reaction-quick-bar";
+        quickBar.setAttribute("role", "group");
+        quickBar.setAttribute("aria-label", "クイックリアクション");
+        for (const [key, iconName, label] of reactionOptions) {
+            const active = !!current.get(key)?.reactedByMe;
+            const qbtn = document.createElement("button");
+            qbtn.type = "button";
+            qbtn.className = "reaction-quick-btn" + (active ? " mine" : "");
+            qbtn.dataset.reaction = key;
+            qbtn.innerHTML = icon(iconName);
+            qbtn.title = `${label}${active ? "を取り消す" : ""}`;
+            qbtn.setAttribute("aria-label", `${label}${active ? "を取り消す" : ""}`);
+            qbtn.onclick = () => toggleReaction(messageSeq, key, !active);
+            quickBar.append(qbtn);
+        }
+        bar.append(quickBar);
         const wrap = document.createElement("span");
         wrap.className = "reaction-add";
         const add = document.createElement("button");
@@ -2089,11 +2297,61 @@ function filterChannelList() {
 
 $("channelSearch").addEventListener("input", filterChannelList);
 $("channelSearch").addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing && event.target.value) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && event.target.value) {
         event.preventDefault();
         event.stopPropagation();
         event.target.value = "";
         filterChannelList();
+        return;
+    }
+    if (event.key === "Enter") {
+        const first = document.querySelector(".channel-nav .channel:not(.hidden)");
+        if (first) {
+            event.preventDefault();
+            first.click();
+            event.target.value = "";
+            filterChannelList();
+            requestAnimationFrame(() => {
+                const target = $("input") && !$("input").disabled ? $("input") : $("title");
+                target?.focus();
+            });
+        }
+        return;
+    }
+    if (event.key === "ArrowDown") {
+        const first = document.querySelector(".channel-nav .channel:not(.hidden)");
+        if (first) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+});
+document.querySelector(".channel-nav")?.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = Array.from(document.querySelectorAll(".channel-nav .channel:not(.hidden)"));
+    const idx = buttons.indexOf(document.activeElement);
+    if (idx < 0) return;
+    event.preventDefault();
+    if (event.key === "ArrowUp" && idx === 0) {
+        $("channelSearch")?.focus();
+        return;
+    }
+    buttons[(idx + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+});
+window.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        if (document.querySelector(".modal.show")) return;
+        event.preventDefault();
+        if (mobileChannelNav.matches && !appShell.classList.contains("channel-nav-open")) {
+            appShell.classList.add("channel-nav-open");
+            syncMobileChannelNav();
+        }
+        const search = $("channelSearch");
+        if (search) {
+            search.focus();
+            search.select();
+        }
     }
 });
 
@@ -2208,6 +2466,7 @@ setup = function (me) {
     S.csrf = me.csrfToken;
     $("me").textContent = me.name;
     $("avatar").textContent = ini(me.name);
+    $("avatar").className = `avatar ${avatarToneClass(me.id)}`;
     $("adminLink").classList.toggle("hidden", me.role !== "admin");
     renderAppLinks(me.apps || []);
     $("changePassword").classList.toggle(
@@ -2404,6 +2663,7 @@ function renderMentionMenu(query = "") {
         option.innerHTML =
             '<span class="mini"></span><span><b></b><small></small></span>';
         option.querySelector(".mini").textContent = ini(name);
+        option.querySelector(".mini").classList.add(avatarToneClass(id));
         option.querySelector("b").textContent = name;
         option.querySelector("small").textContent = "@" + id;
         option.dataset.userId = id;
@@ -2737,7 +2997,8 @@ loadChannels = async function () {
             const count = member(c) ? S.unread.get(c.id) || 0 : 0;
             button.classList.toggle("has-unread", count > 0);
             if (S.channel?.id === c.id) button.setAttribute("aria-current", "true");
-            button.innerHTML = `<span class="channel-kind">${type === "private" ? icon("lock-fill") : "#"}</span><span class="channel-name"></span>${type === "public" ? `<span class="channel-membership ${inherited ? "via-group" : direct ? "joined" : "unjoined"}" aria-hidden="true">${icon(membershipIcon)}</span>` : ""}${count ? `<i class="tc-badge" aria-hidden="true">${count > 99 ? "99+" : count}</i>` : ""}`;
+            const showMembershipBadge = type === "public" && (!member(c) || inherited);
+            button.innerHTML = `<span class="channel-kind">${type === "private" ? icon("lock-fill") : "#"}</span><span class="channel-name"></span>${showMembershipBadge ? `<span class="channel-membership ${inherited ? "via-group" : "unjoined"}" aria-hidden="true">${icon(membershipIcon)}</span>` : ""}${count ? `<i class="tc-badge" aria-hidden="true">${count > 99 ? "99+" : count}</i>` : ""}`;
             button.querySelector(".channel-name").textContent = c.name;
             button.title = type === "public"
                 ? `${c.name}（${membershipLabel}）`
@@ -3212,6 +3473,7 @@ render = function () {
 		const actions = m.withdrawnAt ? document.createElement("div") : reactionBar(m.seq);
 		if (m.withdrawnAt) actions.className = "message-actions";
 		if (!m.withdrawnAt) {
+			actions.append(createMessageCopyButton(m));
 			if (typeof replyButton === "function") actions.append(replyButton(m));
 		}
 		if (m.withdrawnAt && typeof replyButton === "function" && T.summaries.get(`${S.channel.id}:${m.seq}`)?.replyCount) actions.append(replyButton(m));
@@ -3221,7 +3483,7 @@ render = function () {
 			const button = document.createElement("button");
 			button.type = "button"; button.className = "btn btn-sm message-withdraw-action"; button.textContent = "取り消す";
 			button.onclick = async () => {
-				if (!confirm("この投稿を取り消しますか？ 元の内容は保存されます。")) return;
+				if (!await confirmAction({title:"投稿の取り消し",message:"この投稿を取り消しますか？ 元の内容は保存されます。",confirmLabel:"取り消す",danger:true})) return;
 				button.disabled = true;
 				try { const updated = await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/withdraw`, {method:"POST"}); S.msgs = S.msgs.map(x => x.seq === m.seq ? updated : x); render(); }
 				catch (error) { button.disabled = false; note(error.message, true); }
@@ -3230,7 +3492,7 @@ render = function () {
 		}
 		if (m.withdrawnAt && m.withdrawnKind === "message" && canManageMessage) {
 			const button=document.createElement("button");button.type="button";button.className="btn btn-sm message-withdraw-action message-restore-action";button.textContent="取り消しを戻す";
-			button.onclick=async()=>{if(!confirm("取り消しを戻し、元のメッセージを再表示しますか？"))return;button.disabled=true;try{const updated=await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/restore`,{method:"POST"});S.msgs=S.msgs.map(x=>x.seq===m.seq?updated:x);render()}catch(error){button.disabled=false;note(error.message,true)}};
+			button.onclick=async()=>{if(!await confirmAction({title:"取り消しを戻す",message:"取り消しを戻し、元のメッセージを再表示しますか？",confirmLabel:"元に戻す"}))return;button.disabled=true;try{const updated=await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/restore`,{method:"POST"});S.msgs=S.msgs.map(x=>x.seq===m.seq?updated:x);render()}catch(error){button.disabled=false;note(error.message,true)}};
 			actions.append(button);
 		}
         article.children[0].append(actions);
@@ -3252,6 +3514,7 @@ render = function () {
             ),
         );
     if (anchor && previousChannel === S.channel?.id) restoreMessageViewport(host, anchor);
+    updateJumpToLatest();
 };
 
 catchup = async function () {
@@ -3308,6 +3571,11 @@ catchup = async function () {
             note("あなた宛てのメンションがあります");
         S.msgs.sort((a, b) => a.seq - b.seq);
         if (incoming.length) {
+            const msgHost = $("messages");
+            const distFromBottom = msgHost.scrollHeight - msgHost.scrollTop - msgHost.clientHeight;
+            if (distFromBottom > 300 && incoming.some((m) => m.userId !== S.me.id)) {
+                S.unreadWhileScrolledUp = true;
+            }
             const status = await api(
                 `/api/channels/${encodeURIComponent(channelID)}/read`,
             );
@@ -3402,8 +3670,40 @@ async function loadOlder(force = false) {
     }
 }
 
+function updateJumpToLatest() {
+    const btn = $("jumpToLatest");
+    if (!btn) return;
+    const host = $("messages");
+    if (!S.channel || !S.msgs.length || S.initialLoading) {
+        S.unreadWhileScrolledUp = false;
+        btn.classList.add("hidden");
+        return;
+    }
+    const distance = host.scrollHeight - host.scrollTop - host.clientHeight;
+    if (distance <= 300) {
+        S.unreadWhileScrolledUp = false;
+        btn.classList.add("hidden");
+        return;
+    }
+    btn.classList.toggle("has-unread", S.unreadWhileScrolledUp);
+    const label = $("jumpToLatestLabel");
+    if (label) {
+        label.textContent = S.unreadWhileScrolledUp ? "新着メッセージあり" : "最新のメッセージへ";
+    }
+    btn.setAttribute("aria-label", S.unreadWhileScrolledUp ? "新着メッセージへ移動" : "最新のメッセージへ移動");
+    btn.classList.remove("hidden");
+}
+
+$("jumpToLatest")?.addEventListener("click", () => {
+    const host = $("messages");
+    S.unreadWhileScrolledUp = false;
+    host.scrollTo({ top: host.scrollHeight, behavior: "smooth" });
+    updateJumpToLatest();
+});
+
 $("messages").addEventListener("scroll", () => {
     if ($("messages").scrollTop < 80) loadOlder();
+    updateJumpToLatest();
 });
 
 realtime = function () {
@@ -3446,7 +3746,7 @@ realtime = function () {
             const countSpan = $("onlineUsersCount");
             if (badge && countSpan && typeof message.onlineCount === "number") {
                 const count = message.onlineCount;
-                countSpan.textContent = count === 1 ? "1 user" : `${count} users`;
+                countSpan.textContent = `${count}人接続中`;
                 badge.classList.remove("hidden");
             }
             return;
@@ -3592,6 +3892,7 @@ function renderChannelMembers() {
         row.className = "member";
         row.dataset.userId = user.id;
         row.innerHTML = '<span class="mini" aria-hidden="true"><span class="presence-dot"></span></span><span class="member-name"></span><span class="role"></span>';
+        row.children[0].classList.add(avatarToneClass(user.id));
         row.children[0].prepend(ini(name));
         row.children[1].textContent = name;
         row.children[1].title = name;
@@ -3639,6 +3940,7 @@ function clearSelectedChannel() {
     $("join").classList.add("hidden");
     $("channelMenu").classList.add("hidden");
     $("manageCurrentChannel").classList.add("hidden");
+    updateJumpToLatest();
 }
 
 async function reloadAIAccounts() {

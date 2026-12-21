@@ -1174,4 +1174,151 @@
     font-weight: 700;
     pointer-events: none;
 }
+
+/* Phase 3: messages stage & jump-to-latest floating button */
+.messages-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+.messages-stage > .messages {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.jump-to-latest {
+    position: absolute;
+    right: 24px;
+    bottom: 16px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #1e293b;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    box-shadow: 0 6px 18px rgb(15 23 42 / 14%);
+    cursor: pointer;
+    transition: transform .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.jump-to-latest:hover {
+    background: #f1f5f9;
+    transform: translateY(-1px);
+}
+.jump-to-latest.has-unread {
+    border-color: #1d4ed8;
+    background: #1d4ed8;
+    color: #ffffff;
+}
+.jump-to-latest.has-unread:hover {
+    background: #1e40af;
+}
+.jump-to-latest .bi {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
+
+/* Phase 3: subtle shortcut hint under composer editors */
+.composer-shortcut-hint {
+    padding: 0 12px 6px;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    text-align: right;
+    user-select: none;
+}
+@media (max-width: 720px) {
+    .composer-shortcut-hint { display: none; }
+    .jump-to-latest { right: 12px; bottom: 10px; }
+}
+
+/* Phase 3: drag-and-drop highlight for main and thread composers */
+.composer .box.is-dragover,
+.thread-editor-box.is-dragover {
+    border-color: #7c3aed;
+    outline: 2px dashed #7c3aed;
+    outline-offset: 2px;
+    background: #faf5ff;
+}
+
+/* Phase 3: message copy button & hover quick reactions */
+.app .message-copy-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #64748b;
+}
+.app .message-copy-action:hover {
+    background: #f1f5f9;
+    color: #1e293b;
+}
+.app .message-copy-action.copied {
+    color: #15803d;
+}
+.app .message-copy-action .bi {
+    width: 13px;
+    height: 13px;
+}
+.reaction-quick-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+.reaction-quick-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #475569;
+    cursor: pointer;
+    transition: background-color .12s ease, color .12s ease;
+}
+.reaction-quick-btn:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+}
+.reaction-quick-btn.mine {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border-color: #bfdbfe;
+}
+.reaction-quick-btn .bi {
+    width: 13px;
+    height: 13px;
+}
+@media (hover: hover) {
+    .app .message:not(:hover):not(:focus-within):not(:focus) .reaction-quick-bar,
+    .app .message:not(:hover):not(:focus-within):not(:focus) .message-copy-action {
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+@media (hover: none) {
+    .reaction-quick-bar { display: none; }
+}
+
+/* Phase 3: deterministic avatar colors (WCAG AA contrast >= 4.5:1) */
+.app .avatar-tone-0:not(:empty) { background: #e2e8f0; color: #1e293b; }
+.app .avatar-tone-1:not(:empty) { background: #dbeafe; color: #1e3a8a; }
+.app .avatar-tone-2:not(:empty) { background: #ccfbf1; color: #115e59; }
+.app .avatar-tone-3:not(:empty) { background: #fef3c7; color: #78350f; }
+.app .avatar-tone-4:not(:empty) { background: #e0e7ff; color: #312e81; }
+.app .avatar-tone-5:not(:empty) { background: #ffe4e6; color: #881337; }
 }

@@ -113,8 +113,10 @@ body.thread-col-resizing { cursor:col-resize !important; user-select:none !impor
     }
 }
 .app .message .message-withdraw-action,
+.app .message .message-copy-action,
 .app .message .reply-button,
-.app .message .reaction-add { transition: opacity .12s ease; }
+.app .message .reaction-add,
+.app .message .reaction-quick-bar { transition: opacity .12s ease; }
 
 /* Composer: shortcut hint is secondary information. */
 .app .format-help { color: var(--ui-muted); }
