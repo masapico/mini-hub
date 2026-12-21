@@ -149,9 +149,9 @@
     function convertMarkdownToWordHtml(markdownText) {
         if (!markdownText) return "";
         let html = "";
-        if (typeof marked !== "undefined" && marked.parse) {
+        if (typeof marked !== "undefined" && marked.parse && typeof window.sanitizeMessageHTML === "function") {
             try {
-                html = marked.parse(markdownText, { gfm: true, breaks: true });
+                html = window.sanitizeMessageHTML(marked.parse(markdownText, { gfm: true, breaks: true }));
             } catch {
                 html = "";
             }
@@ -306,11 +306,11 @@
         if (isAssistant) {
             if (typeof window.renderMessageMarkdown === "function") {
                 body.append(window.renderMessageMarkdown(msg.content));
-            } else if (window.marked?.parse) {
+            } else if (window.marked?.parse && typeof window.sanitizeMessageHTML === "function") {
                 try {
                     const mdContainer = document.createElement("div");
                     mdContainer.className = "markdown-body";
-                    mdContainer.innerHTML = window.marked.parse(msg.content);
+                    mdContainer.innerHTML = window.sanitizeMessageHTML(window.marked.parse(msg.content));
                     body.append(mdContainer);
                 } catch {
                     body.textContent = msg.content;

@@ -57,7 +57,7 @@
 # ------------------------------------------------------------------------------
 # 1. ビルドステージ (Go ツールチェーン)
 # ------------------------------------------------------------------------------
-FROM golang:alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
 
@@ -81,11 +81,18 @@ FROM alpine:3.21
 # AI連携（OpenAI互換APIへのHTTPS通信）に必要なルート証明書と、タイムゾーンデータを導入
 RUN apk add --no-cache ca-certificates tzdata
 
+# 非特権実行ユーザーを作成（ホストマウント時は UID/GID 1000 の書き込み権限を付与すること）
+RUN addgroup -g 1000 -S minihub && adduser -u 1000 -S -G minihub minihub
+
 WORKDIR /app
 
 # ビルドした実行バイナリと初期設定サンプルをコピー
 COPY --from=builder /bin/minihub /app/minihub
 COPY minihub.sample.json /app/minihub.sample.json
+
+RUN mkdir -p /app/data && chown -R minihub:minihub /app
+
+USER minihub
 
 # SQLiteデータベース・ログ保存先ディレクトリ
 # ホスト側の永続化ディレクトリをここにマウントしてください

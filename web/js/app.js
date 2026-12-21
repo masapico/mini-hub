@@ -96,6 +96,8 @@ async function api(path, o = {}) {
     } catch (_) {
         throw Error("通信に失敗しました。ネットワーク接続を確認して、もう一度お試しください");
     }
+    const nextCSRF = r.headers.get("X-CSRF-Token");
+    if (nextCSRF) S.csrf = nextCSRF;
     if (r.status === 204) return;
     let b = await r.json().catch(() => ({ error: "サーバーからの応答を読み取れませんでした" }));
     if (r.status === 401) {
@@ -544,6 +546,12 @@ function fragment(text, editable = false) {
 function sanitizeMessageHTML(html) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
+    const dropWithChildren = new Set([
+        "SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "APPLET",
+        "SVG", "MATH", "TEMPLATE", "NOSCRIPT", "TEXTAREA", "TITLE",
+        "HEAD", "META", "LINK", "BASE", "FORM", "INPUT", "BUTTON",
+        "SELECT", "OPTION"
+    ]);
     const allowedTags = new Set([
         "H1", "H2", "H3", "H4", "H5", "H6",
         "P", "BR", "HR", "BLOCKQUOTE",
@@ -553,54 +561,41 @@ function sanitizeMessageHTML(html) {
         "STRONG", "B", "EM", "I", "U", "S", "DEL",
         "A", "SPAN", "DIV"
     ]);
-    const allowedAttrs = new Set(["href", "title", "target", "rel", "class"]);
+    const out = document.createElement("div");
 
-    function clean(node) {
-        if (node.nodeType === Node.ELEMENT_NODE) {
-            const tag = node.tagName.toUpperCase();
-            if (!allowedTags.has(tag)) {
-                if (["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED"].includes(tag)) {
-                    node.remove();
-                    return;
-                }
-                const parent = node.parentNode;
-                if (parent) {
-                    while (node.firstChild) {
-                        parent.insertBefore(node.firstChild, node);
-                    }
-                    parent.removeChild(node);
-                }
-                return;
-            }
-            const attrs = Array.from(node.attributes);
-            for (const a of attrs) {
-                const name = a.name.toLowerCase();
-                if (!allowedAttrs.has(name) && !name.startsWith("data-")) {
-                    node.removeAttribute(a.name);
-                    continue;
-                }
-                if (name === "href") {
-                    const cleanHref = safeLinkURL(a.value);
-                    if (!cleanHref) {
-                        node.removeAttribute(a.name);
-                    } else {
-                        node.setAttribute("href", cleanHref);
-                    }
-                }
-                if (name.startsWith("on")) {
-                    node.removeAttribute(a.name);
-                }
-            }
-            const children = Array.from(node.childNodes);
-            for (const child of children) {
-                clean(child);
-            }
+    function copyNode(src, dst) {
+        if (src.nodeType === Node.TEXT_NODE) {
+            dst.append(document.createTextNode(src.nodeValue || ""));
+            return;
         }
+        if (src.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = src.tagName.toUpperCase();
+        if (dropWithChildren.has(tag)) return;
+        if (!allowedTags.has(tag)) {
+            for (const child of src.childNodes) copyNode(child, dst);
+            return;
+        }
+        const el = document.createElement(tag.toLowerCase());
+        if (tag === "A") {
+            const cleanHref = safeLinkURL(src.getAttribute("href") || "");
+            if (cleanHref) {
+                el.setAttribute("href", cleanHref);
+                el.setAttribute("target", "_blank");
+                el.setAttribute("rel", "noopener noreferrer");
+            }
+            const title = src.getAttribute("title");
+            if (title) el.setAttribute("title", title);
+        } else if (tag === "CODE") {
+            const lang = Array.from(src.classList).find((c) => /^language-[a-z0-9_-]{1,32}$/i.test(c));
+            if (lang) el.className = lang;
+        }
+        for (const child of src.childNodes) copyNode(child, el);
+        dst.append(el);
     }
-    const rootNodes = Array.from(doc.body.childNodes);
-    for (const n of rootNodes) clean(n);
-    return doc.body.innerHTML;
+    for (const child of doc.body.childNodes) copyNode(child, out);
+    return out.innerHTML;
 }
+window.sanitizeMessageHTML = sanitizeMessageHTML;
 
 function processMarkdownDOM(container) {
     const codeBlocks = container.querySelectorAll("pre > code");

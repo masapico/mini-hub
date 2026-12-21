@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,22 +25,18 @@ func TestMissingDefaultConfigUsesDefaults(t *testing.T) {
 	}
 }
 
-func TestTLSAndOSNotificationConfig(t *testing.T) {
+func TestLegacyTLSAndOSNotificationConfig(t *testing.T) {
 	dir := t.TempDir()
-	absolute := filepath.Join(dir, "absolute.crt")
 	for _, tc := range []struct {
-		name, body                  string
-		invalid, tls, notifications bool
-		cert, key                   string
+		name, body                        string
+		invalid, legacyTLS, notifications bool
 	}{
 		{name: "legacy", body: `{"version":1}`, notifications: true},
-		{name: "enabled", body: `{"server":{"tls":{"enabled":true,"certFile":"certs/server.crt","keyFile":"certs/server.key"}}}`, tls: true, notifications: true, cert: filepath.Join(dir, "certs", "server.crt"), key: filepath.Join(dir, "certs", "server.key")},
-		{name: "absolute", body: fmt.Sprintf(`{"server":{"tls":{"enabled":true,"certFile":%q,"keyFile":%q}}}`, absolute, absolute), tls: true, notifications: true, cert: absolute, key: absolute},
-		{name: "disabled", body: `{"server":{"tls":{"enabled":false}},"notifications":{"osNotificationsEnabled":false}}`},
+		{name: "enabled rejected", body: `{"server":{"tls":{"enabled":true,"certFile":"certs/server.crt","keyFile":"certs/server.key"}}}`, invalid: true},
+		{name: "enabled without certs rejected", body: `{"server":{"tls":{"enabled":true}}}`, invalid: true},
+		{name: "disabled accepted for compatibility", body: `{"server":{"tls":{"enabled":false}},"notifications":{"osNotificationsEnabled":false}}`, legacyTLS: true},
 		{name: "explicit notification permission", body: `{"notifications":{"osNotificationsEnabled":true}}`, notifications: true},
-		{name: "missing pair", body: `{"server":{"tls":{"enabled":true}}}`, invalid: true},
-		{name: "missing key", body: `{"server":{"tls":{"enabled":true,"certFile":"server.crt"}}}`, invalid: true},
-		{name: "missing cert", body: `{"server":{"tls":{"enabled":true,"keyFile":"server.key"}}}`, invalid: true},
+		{name: "invalid tls type", body: `{"server":{"tls":{"enabled":"true"}}}`, invalid: true},
 		{name: "invalid notification type", body: `{"notifications":{"osNotificationsEnabled":"false"}}`, invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,12 +54,12 @@ func TestTLSAndOSNotificationConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Server.TLS.Enabled != tc.tls || cfg.Server.TLS.CertFile != tc.cert || cfg.Server.TLS.KeyFile != tc.key || cfg.Notifications.OSNotificationsEnabled != tc.notifications {
+			if cfg.Server.HasLegacyTLS() != tc.legacyTLS || cfg.Notifications.OSNotificationsEnabled != tc.notifications {
 				t.Fatalf("unexpected config: %+v", cfg)
 			}
 		})
 	}
-	if !Defaults().Notifications.OSNotificationsEnabled || Defaults().Server.TLS.Enabled {
+	if !Defaults().Notifications.OSNotificationsEnabled || Defaults().Server.HasLegacyTLS() {
 		t.Fatal("legacy defaults changed")
 	}
 }

@@ -4,10 +4,30 @@ import (
 	"bytes"
 	"embed"
 	"html/template"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 )
+
+const pageCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// SecurityHeaders adds baseline browser security headers to every response.
+// Enable hsts when the deployment terminates HTTPS in front of minihub.
+func SecurityHeaders(next http.Handler, hsts bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if hsts {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 //go:embed index.html login.html admin.html favicon.ico favicon.svg css js vendor
 var files embed.FS
@@ -89,7 +109,10 @@ func renderPage(name string, data Options) []byte {
 
 func servePage(w http.ResponseWriter, r *http.Request, page []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Security-Policy", pageCSP)
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(page)
 	}
@@ -129,6 +152,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		servePage(w, r, renderPage("login.html", data))
 		return
+	case "/index.html":
+		http.Redirect(w, r, h.basePath+"/", http.StatusFound)
+		return
 	case "/login.html":
 		http.Redirect(w, r, h.basePath+"/login", http.StatusFound)
 		return
@@ -152,6 +178,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		servePage(w, r, h.adminPage)
+		return
+	}
+	cleaned := path.Clean(r.URL.Path)
+	if strings.HasSuffix(r.URL.Path, "/") || strings.HasSuffix(strings.ToLower(cleaned), ".html") {
+		http.NotFound(w, r)
+		return
+	}
+	if info, err := fs.Stat(files, strings.TrimPrefix(cleaned, "/")); err != nil || info.IsDir() {
+		http.NotFound(w, r)
 		return
 	}
 	h.static.ServeHTTP(w, r)

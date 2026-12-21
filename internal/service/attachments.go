@@ -16,9 +16,13 @@ import (
 )
 
 const (
-	MaxAttachmentFileBytes  = 20 * 1024 * 1024 // 20 MiB
-	MaxAttachmentTotalBytes = 50 * 1024 * 1024 // 50 MiB
-	MaxAttachmentCount      = 5
+	MaxAttachmentFileBytes      = 20 * 1024 * 1024  // 20 MiB
+	MaxAttachmentTotalBytes     = 50 * 1024 * 1024  // 50 MiB
+	MaxAttachmentCount          = 5
+	StagedAttachmentTTL         = 30 * time.Minute
+	MaxStagedAttachmentsPerUser = 15
+	MaxStagedBytesPerUser       = 60 * 1024 * 1024  // 60 MiB
+	MaxStagedBytesTotal         = 256 * 1024 * 1024 // 256 MiB
 )
 
 var allowedAttachmentExtensions = map[string]bool{
@@ -129,12 +133,24 @@ func (s *Service) StageAttachment(ctx context.Context, userID, channelID, filena
 	s.attachmentMgr.mu.Lock()
 	defer s.attachmentMgr.mu.Unlock()
 
-	// Prune staged attachments older than 2 hours
-	cutoff := now.Add(-2 * time.Hour)
+	// Prune expired staged attachments before checking per-user and global quotas.
+	cutoff := now.Add(-StagedAttachmentTTL)
+	var userCount int
+	var userBytes, totalBytes int64
 	for k, item := range s.attachmentMgr.staged {
 		if item.CreatedAt.Before(cutoff) {
 			delete(s.attachmentMgr.staged, k)
+			continue
 		}
+		totalBytes += item.Size
+		if item.UserID == userID {
+			userCount++
+			userBytes += item.Size
+		}
+	}
+	size := int64(len(data))
+	if userCount >= MaxStagedAttachmentsPerUser || userBytes+size > MaxStagedBytesPerUser || totalBytes+size > MaxStagedBytesTotal {
+		return AttachmentSummary{}, fmt.Errorf("%w: 一時添付ファイルの保持上限を超えています。送信完了またはしばらく待ってから再度お試しください", ErrRateLimited)
 	}
 
 	s.attachmentMgr.staged[id] = StagedAttachment{
@@ -142,7 +158,7 @@ func (s *Service) StageAttachment(ctx context.Context, userID, channelID, filena
 		ChannelID: channelID,
 		UserID:    userID,
 		Filename:  sanitized,
-		Size:      int64(len(data)),
+		Size:      size,
 		Data:      data,
 		CreatedAt: now,
 	}
@@ -150,7 +166,7 @@ func (s *Service) StageAttachment(ctx context.Context, userID, channelID, filena
 	return AttachmentSummary{
 		ID:       id,
 		Filename: sanitized,
-		Size:     int64(len(data)),
+		Size:     size,
 	}, nil
 }
 

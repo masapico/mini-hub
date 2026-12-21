@@ -69,6 +69,7 @@ func (s *Service) publicMessage(ctx context.Context, channelID string, m domain.
 	}
 	m.Text = ""
 	m.MentionUserIDs = nil
+	m.Attachments = nil
 	m.WithdrawnAt = &w.At
 	m.WithdrawnBy = w.ActorID
 	m.WithdrawnKind = w.Kind

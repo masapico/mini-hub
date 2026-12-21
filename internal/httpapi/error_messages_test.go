@@ -24,7 +24,7 @@ func TestWriteErrorReturnsJapaneseMessages(t *testing.T) {
 		{name: "forbidden", err: service.ErrForbidden, status: http.StatusForbidden, message: "この操作を行う権限がありません"},
 		{name: "not found", err: service.ErrNotFound, status: http.StatusNotFound, message: "指定された情報が見つかりません"},
 		{name: "conflict", err: service.ErrConflict, status: http.StatusConflict, message: "IDは重複できません"},
-		{name: "stale", err: service.ErrStale, status: http.StatusConflict, message: "予定調整が更新されています。再読み込みしてください"},
+		{name: "stale", err: service.ErrStale, status: http.StatusConflict, message: "データが更新されています。再読み込みしてください"},
 		{name: "invalid detail", err: fmt.Errorf("%w: 名前は必須です", service.ErrInvalid), status: http.StatusBadRequest, message: "名前は必須です"},
 		{name: "invalid fallback", err: service.ErrInvalid, status: http.StatusBadRequest, message: "リクエストの内容が正しくありません"},
 		{name: "internal", err: errors.New("disk unavailable"), status: http.StatusInternalServerError, message: "サーバー内部でエラーが発生しました。しばらく待ってから、もう一度お試しください"},

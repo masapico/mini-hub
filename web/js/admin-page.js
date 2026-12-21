@@ -38,6 +38,8 @@ async function api(path, o = {}) {
     } catch (_) {
         throw Error("通信に失敗しました。ネットワーク接続を確認して、もう一度お試しください");
     }
+    const nextCSRF = r.headers.get("X-CSRF-Token");
+    if (nextCSRF) S.csrf = nextCSRF;
     if (r.status === 204) return;
     const b = await r.json().catch(() => ({ error: "サーバーからの応答を読み取れませんでした" }));
     if (r.status === 401) {

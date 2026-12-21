@@ -8,7 +8,7 @@
 2. `minihub -config minihub.json`で起動し、設定した管理者IDとパスワードでログインします。
 3. 初期管理者の作成を確認したら、実設定ファイルから`initialAdmin`ブロックを削除します。
 
-HTTP／HTTPSは設定で一方を選びます。`server.tls.enabled`を省略するか`false`にするとHTTPです。HTTPSでは`true`にし、`server.tls.certFile`と`server.tls.keyFile`へPEM形式の証明書と秘密鍵のパスを指定します。相対パスは設定ファイルの所在ディレクトリが基準です。ポートは`server.listenAddress`で指定します。HTTPSではSecure Cookieが自動で有効になります。リバースプロキシでHTTPSを終端する場合はSecure Cookieを明示的に有効にします。証明書の信頼設定、秘密鍵のアクセス権、証明書更新の手順は[HTTP／HTTPSの選択](#httphttpsの選択)を参照してください。証明書や秘密鍵が不正なら起動を中止します。
+HTTPSの終端はALBやnginxなどのリバースプロキシで行い、minihub本体はHTTPで待ち受けます。リバースプロキシ経由でHTTPS公開する場合は、`server.secureCookie: true`（または`-secure-cookie`）を有効にしてください。詳細は[HTTPS終端とSecure Cookie](#https終端とsecure-cookie)を参照してください。
 
 `notifications.osNotificationsEnabled`は省略時`true`です。`false`ではOS通知ボタンが無効になり、管理者設定による利用不可を表示します。利用者が以前ONにしていてもOS通知を停止します。アプリ内通知と未読表示は継続します。`true`でも利用者自身のON操作とブラウザの許可が必要です。OS通知の接続元と管理対象Edgeの設定は[ブラウザAPIを使ったOS通知の設定](browser-notifications.md)を参照してください。設定変更と証明書更新後はサービスを再起動し、開いている画面を再読み込みします。
 
@@ -174,26 +174,12 @@ http://127.0.0.1:8080/login
 
 起動時、HTTP受付前に期限切れセッションを削除し、削除件数をログへ記録します。破損・期限欠落ファイルは保持し、読み込み・削除失敗は警告として記録して起動を継続します。定期掃除は行わないため、連続稼働中に期限切れになったファイルは、ログアウトなどの個別削除または次回起動時に整理されます。
 
-## HTTP／HTTPSの選択
+## HTTPS終端とSecure Cookie
 
-minihub自身でHTTPSを待ち受ける場合は、設定ファイルの `server` に次の項目を設定します。
+minihub本体は内蔵TLS終端機能を持たず、HTTPで待ち受けます。本番運用ではALBやnginxなどのリバースプロキシでHTTPSを終端し、minihubへ転送する構成を前提とします。
 
-```json
-"listenAddress": ":8443",
-"tls": {
-  "enabled": true,
-  "certFile": "certs/server.crt",
-  "keyFile": "certs/server.key"
-}
-```
-
-`server.tls` の省略、または `enabled: false` では従来どおりHTTPで待ち受けます。HTTPとHTTPSのどちらか一方を選択し、同時待ち受けやHTTPからの自動リダイレクトは行いません。ポートは `listenAddress`（または `-addr`）で明示します。HTTPS例のURLは `https://<サーバー名>:8443/login` です。最低TLSバージョンは1.2です。
-
-証明書と秘密鍵はPEM形式で用意します。証明書ファイルには必要な中間証明書も含めてください。相対パスは設定ファイルの所在ディレクトリを基準に解決されます。証明書の名前が利用するサーバー名と一致し、有効期間内であり、組織のCAが利用者端末で信頼されていることを確認してください。秘密鍵はサービスの実行アカウントと管理者だけが読めるように権限を制限します。
-
-証明書・秘密鍵の欠落、読み取り失敗、形式不正、組み合わせ不一致では起動を中止し、HTTPには切り替えません。証明書を自動発行・自動更新する機能はありません。設定変更や証明書更新後はサービスを再起動し、開いている画面を再読み込みしてください。証明書が利用できなくても停止・保存期間の管理コマンドは実行できます。
-
-minihub自身がHTTPSで待ち受ける場合は、セッションCookieの `Secure` 属性を必ず有効にします。`secureCookie: false` や `-secure-cookie=false` でも無効にはできません。リバースプロキシでHTTPSを終端し、minihubがHTTPで待ち受ける場合は、従来どおり `server.secureCookie: true` または `-secure-cookie` を指定します。
+- リバースプロキシ経由でHTTPS公開する場合は、`server.secureCookie: true`（または起動フラグ `-secure-cookie`）を必ず有効にしてください。これにより、セッションCookieの `Secure` 属性および `Strict-Transport-Security` ヘッダーが有効になります。
+- 旧設定ファイルで `server.tls.enabled: false` が残っている場合は後方互換のため無視して起動しますが、`server.tls.enabled: true` が指定されている場合は起動エラーになります。リバースプロキシへ移行のうえ `server.tls` ブロックを削除してください。
 
 ## 管理画面
 

@@ -5,12 +5,7 @@
     "basePath": "/hub",
     "dataDir": ".tmp/oidc-local-data",
     "secureCookie": false,
-    "sessionTTL": "12h",
-    "tls": {
-      "enabled": false,
-      "certFile": "",
-      "keyFile": ""
-    }
+    "sessionTTL": "12h"
   },
   "ui": {
     "workspaceTitle": "minihub (local proxy)",

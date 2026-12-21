@@ -43,12 +43,27 @@ func (s session) domain(hash string) *domain.Session {
 	return &domain.Session{Version: domain.Version, TokenHash: hash, UserID: s.UserID, CSRFToken: s.CSRFToken, ExpiresAt: s.ExpiresAt, CreatedAt: s.CreatedAt, AuthGeneration: s.AuthGeneration}
 }
 
-// SessionInfo describes the signed-in browser session for the OpenID Provider.
+// SessionInfo describes the signed-in browser session for the OpenID Provider
+// and long-lived connections.
 type SessionInfo struct {
 	UserID string
 	// AuthTime is when the password was last verified for this session.
 	AuthTime time.Time
+	// Hash is the SHA-256 hex digest of the opaque cookie token.
+	Hash string
+	// ExpiresAt is when this session expires.
+	ExpiresAt time.Time
 }
+
+const (
+	loginPairLimit   = 5
+	loginPairWindow  = time.Minute
+	loginIPLimit     = 30
+	loginIPWindow    = time.Minute
+	loginUserLimit   = 10
+	loginUserWindow  = 5 * time.Minute
+	maxFailureBucket = 10000
+)
 
 type failures struct {
 	Count int
@@ -56,14 +71,16 @@ type failures struct {
 }
 
 type Manager struct {
-	storage    storage.Storage
-	secure     bool
-	cookiePath string
-	ttl        time.Duration
-	mu         sync.Mutex
-	sessions   map[string]session
-	failures   map[string]failures
-	dummyHash  []byte
+	storage      storage.Storage
+	secure       bool
+	cookiePath   string
+	ttl          time.Duration
+	mu           sync.Mutex
+	sessions     map[string]session
+	failures     map[string]failures
+	ipFailures   map[string]failures
+	userFailures map[string]failures
+	dummyHash    []byte
 }
 
 func NewManager(store storage.Storage, secureCookie bool) *Manager {
@@ -77,12 +94,23 @@ func NewManagerWithTTL(store storage.Storage, secureCookie bool, ttl time.Durati
 // NewManagerWithCookiePath scopes login and logout cookies to the deployment.
 func NewManagerWithCookiePath(store storage.Storage, secureCookie bool, ttl time.Duration, cookiePath string) *Manager {
 	dummyHash, _ := bcrypt.GenerateFromPassword([]byte("invalid-password-placeholder"), bcrypt.DefaultCost)
-	return &Manager{storage: store, secure: secureCookie, cookiePath: cookiePath, ttl: ttl, sessions: make(map[string]session), failures: make(map[string]failures), dummyHash: dummyHash}
+	return &Manager{
+		storage:      store,
+		secure:       secureCookie,
+		cookiePath:   cookiePath,
+		ttl:          ttl,
+		sessions:     make(map[string]session),
+		failures:     make(map[string]failures),
+		ipFailures:   make(map[string]failures),
+		userFailures: make(map[string]failures),
+		dummyHash:    dummyHash,
+	}
 }
 
 func (m *Manager) Login(w http.ResponseWriter, r *http.Request, userID, password string) (string, string, error) {
-	key := remoteHost(r.RemoteAddr) + "|" + userID
-	if m.rateLimited(key) {
+	ip := remoteHost(r.RemoteAddr)
+	key := ip + "|" + userID
+	if m.rateLimited(ip, userID, key) {
 		return "", "", ErrRateLimited
 	}
 	user, err := m.storage.GetUser(r.Context(), userID)
@@ -93,7 +121,7 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request, userID, password
 	}
 	passwordErr := bcrypt.CompareHashAndPassword(passwordHash, []byte(password))
 	if !validUser || passwordErr != nil {
-		m.recordFailure(key)
+		m.recordFailure(ip, userID, key)
 		return "", "", ErrInvalidCredentials
 	}
 	token, err := randomToken()
@@ -107,6 +135,7 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request, userID, password
 	now := time.Now()
 	m.mu.Lock()
 	delete(m.failures, key)
+	m.pruneFailuresLocked(now)
 	hash := tokenHash(token)
 	current := session{UserID: user.ID, CSRFToken: csrf, ExpiresAt: now.Add(m.ttl), CreatedAt: now, AuthGeneration: user.AuthGeneration}
 	if err := m.storage.SaveSession(r.Context(), current.domain(hash)); err != nil {
@@ -132,7 +161,7 @@ func (m *Manager) Authenticate(r *http.Request) (string, error) {
 // Sessions saved before CreatedAt existed report the earliest possible time
 // (expiry minus the session lifetime), which never understates their age.
 func (m *Manager) Session(r *http.Request) (SessionInfo, error) {
-	_, current, err := m.lookup(r)
+	hash, current, err := m.lookup(r)
 	if err != nil {
 		return SessionInfo{}, err
 	}
@@ -140,7 +169,81 @@ func (m *Manager) Session(r *http.Request) (SessionInfo, error) {
 	if authTime.IsZero() {
 		authTime = current.ExpiresAt.Add(-m.ttl)
 	}
-	return SessionInfo{UserID: current.UserID, AuthTime: authTime}, nil
+	return SessionInfo{UserID: current.UserID, AuthTime: authTime, Hash: hash, ExpiresAt: current.ExpiresAt}, nil
+}
+
+// SessionHash returns the hashed token of the current request cookie, or "".
+func (m *Manager) SessionHash(r *http.Request) string {
+	cookie, err := r.Cookie(CookieName)
+	if err != nil || cookie.Value == "" {
+		return ""
+	}
+	return tokenHash(cookie.Value)
+}
+
+// ValidateSession reports whether the session hash still exists, is unexpired,
+// and belongs to an enabled user at the current authentication generation.
+func (m *Manager) ValidateSession(ctx context.Context, hash string) bool {
+	if hash == "" {
+		return false
+	}
+	_, err := m.lookupByHash(ctx, hash)
+	return err == nil
+}
+
+// RotateCurrentSession replaces the current session cookie and CSRF token
+// with fresh random values while invalidating the previous session hash.
+func (m *Manager) RotateCurrentSession(w http.ResponseWriter, r *http.Request, generation uint64) (string, error) {
+	cookie, err := r.Cookie(CookieName)
+	if err != nil {
+		return "", ErrInvalidCredentials
+	}
+	oldHash := tokenHash(cookie.Value)
+	newToken, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+	newCSRF, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, ok := m.sessions[oldHash]
+	if !ok {
+		persisted, loadErr := m.storage.GetSession(r.Context(), oldHash)
+		if loadErr != nil {
+			return "", ErrInvalidCredentials
+		}
+		current = sessionFromDomain(persisted)
+	}
+	now := time.Now()
+	newHash := tokenHash(newToken)
+	next := session{
+		UserID:         current.UserID,
+		CSRFToken:      newCSRF,
+		ExpiresAt:      now.Add(m.ttl),
+		CreatedAt:      now,
+		AuthGeneration: generation,
+	}
+	if err := m.storage.SaveSession(r.Context(), next.domain(newHash)); err != nil {
+		return "", err
+	}
+	delete(m.sessions, oldHash)
+	_ = m.storage.DeleteSession(r.Context(), oldHash)
+	m.sessions[newHash] = next
+	m.removeExpiredLocked(now)
+	http.SetCookie(w, &http.Cookie{
+		Name:     CookieName,
+		Value:    newToken,
+		Path:     m.cookiePath,
+		MaxAge:   int(m.ttl.Seconds()),
+		Expires:  next.ExpiresAt,
+		HttpOnly: true,
+		Secure:   m.secure,
+		SameSite: http.SameSiteStrictMode,
+	})
+	return newCSRF, nil
 }
 
 // RefreshCurrentSession keeps the password-changing browser signed in while
@@ -198,53 +301,110 @@ func (m *Manager) lookup(r *http.Request) (string, session, error) {
 	if err != nil {
 		return "", session{}, ErrInvalidCredentials
 	}
+	hash := tokenHash(cookie.Value)
+	current, err := m.lookupByHash(r.Context(), hash)
+	if err != nil {
+		return "", session{}, err
+	}
+	return hash, current, nil
+}
+
+func (m *Manager) lookupByHash(ctx context.Context, hash string) (session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	hash := tokenHash(cookie.Value)
 	current, ok := m.sessions[hash]
 	if !ok {
-		persisted, loadErr := m.storage.GetSession(r.Context(), hash)
+		persisted, loadErr := m.storage.GetSession(ctx, hash)
 		if loadErr != nil {
 			if errors.Is(loadErr, os.ErrNotExist) {
-				return "", session{}, ErrInvalidCredentials
+				return session{}, ErrInvalidCredentials
 			}
-			return "", session{}, loadErr
+			return session{}, loadErr
 		}
 		current = sessionFromDomain(persisted)
 		m.sessions[hash] = current
 	}
 	if !time.Now().Before(current.ExpiresAt) {
 		delete(m.sessions, hash)
-		if err := m.storage.DeleteSession(r.Context(), hash); err != nil {
-			return "", session{}, err
+		if err := m.storage.DeleteSession(ctx, hash); err != nil {
+			return session{}, err
 		}
-		return "", session{}, ErrInvalidCredentials
+		return session{}, ErrInvalidCredentials
 	}
-	user, userErr := m.storage.GetUser(r.Context(), current.UserID)
+	user, userErr := m.storage.GetUser(ctx, current.UserID)
 	if userErr != nil || !user.Enabled || user.AuthGeneration != current.AuthGeneration {
 		delete(m.sessions, hash)
-		_ = m.storage.DeleteSession(r.Context(), hash)
-		return "", session{}, ErrInvalidCredentials
+		_ = m.storage.DeleteSession(ctx, hash)
+		return session{}, ErrInvalidCredentials
 	}
-	return hash, current, nil
+	return current, nil
 }
 
-func (m *Manager) rateLimited(key string) bool {
+func (m *Manager) rateLimited(ip, userID, key string) bool {
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	f := m.failures[key]
-	return f.Count >= 5 && time.Since(f.Since) < time.Minute
+	m.pruneFailuresLocked(now)
+	if f := m.failures[key]; f.Count >= loginPairLimit && now.Sub(f.Since) < loginPairWindow {
+		return true
+	}
+	if ip != "" {
+		if f := m.ipFailures[ip]; f.Count >= loginIPLimit && now.Sub(f.Since) < loginIPWindow {
+			return true
+		}
+	}
+	if userID != "" {
+		if f := m.userFailures[userID]; f.Count >= loginUserLimit && now.Sub(f.Since) < loginUserWindow {
+			return true
+		}
+	}
+	return false
 }
 
-func (m *Manager) recordFailure(key string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	f := m.failures[key]
-	if f.Since.IsZero() || time.Since(f.Since) >= time.Minute {
-		f = failures{Since: time.Now()}
+func bumpFailure(buckets map[string]failures, key string, now time.Time, window time.Duration) {
+	if key == "" {
+		return
+	}
+	f := buckets[key]
+	if f.Since.IsZero() || now.Sub(f.Since) >= window {
+		f = failures{Since: now}
 	}
 	f.Count++
-	m.failures[key] = f
+	buckets[key] = f
+}
+
+func pruneFailureMap(buckets map[string]failures, now time.Time, window time.Duration) {
+	for k, f := range buckets {
+		if f.Since.IsZero() || now.Sub(f.Since) >= window {
+			delete(buckets, k)
+		}
+	}
+	if len(buckets) > maxFailureBucket {
+		excess := len(buckets) - maxFailureBucket
+		for k := range buckets {
+			delete(buckets, k)
+			excess--
+			if excess <= 0 {
+				break
+			}
+		}
+	}
+}
+
+func (m *Manager) pruneFailuresLocked(now time.Time) {
+	pruneFailureMap(m.failures, now, loginPairWindow)
+	pruneFailureMap(m.ipFailures, now, loginIPWindow)
+	pruneFailureMap(m.userFailures, now, loginUserWindow)
+}
+
+func (m *Manager) recordFailure(ip, userID, key string) {
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bumpFailure(m.failures, key, now, loginPairWindow)
+	bumpFailure(m.ipFailures, ip, now, loginIPWindow)
+	bumpFailure(m.userFailures, userID, now, loginUserWindow)
+	m.pruneFailuresLocked(now)
 }
 
 func (m *Manager) removeExpiredLocked(now time.Time) {

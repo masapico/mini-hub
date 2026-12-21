@@ -5,12 +5,7 @@
     "basePath": "",
     "dataDir": "data",
     "secureCookie": false,
-    "sessionTTL": "12h",
-    "tls": {
-      "enabled": false,
-      "certFile": "",
-      "keyFile": ""
-    }
+    "sessionTTL": "12h"
   },
   "ui": {
     "workspaceTitle": "minihub",

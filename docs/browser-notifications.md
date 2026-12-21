@@ -17,7 +17,7 @@ minihubは、タブを開いている間にブラウザの通知APIでOS通知�
 
 ## 管理者: 接続元の準備
 
-通常は組織のCA証明書を使ったHTTPSを用意してください。minihub自身のHTTPS待ち受けは `server.tls.enabled: true` とPEM形式の `certFile`・`keyFile` で設定でき、Secure Cookieは自動的に有効になります。設定例、証明書の信頼・秘密鍵の権限・更新手順は[管理者マニュアルのHTTP／HTTPSの選択](admin-manual.md#httphttpsの選択)を参照してください。リバースプロキシでHTTPSを終端する場合はminihubのSecure Cookieを明示的に有効にします。
+通常はALBやnginxなどのリバースプロキシで組織のCA証明書を使ったHTTPSを終端してください。minihub側では `server.secureCookie: true` を明示的に有効にします。詳細は[管理者マニュアルのHTTPS終端とSecure Cookie](admin-manual.md#https終端とsecure-cookie)を参照してください。
 
 - 業務端末からHTTPで開く場合、通常はOS通知を利用できません。minihubは `window.isSecureContext`、通知API、Web Locks APIを確認します。
 - `NotificationsAllowedForUrls` は**通知を許可するポリシー**であり、HTTP接続元を安全な接続元にするものではありません。

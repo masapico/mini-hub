@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/masapico/minihub/internal/service"
@@ -29,8 +28,7 @@ func (a *API) createOIDCClient(w http.ResponseWriter, r *http.Request, userID st
 		return
 	}
 	var in service.OIDCClientInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	created, err := a.service.CreateOIDCClient(r.Context(), userID, in)
@@ -48,8 +46,7 @@ func (a *API) updateOIDCClient(w http.ResponseWriter, r *http.Request, userID, i
 		return
 	}
 	var in service.OIDCClientInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	updated, err := a.service.UpdateOIDCClient(r.Context(), userID, id, in)

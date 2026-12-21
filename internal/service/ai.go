@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,11 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -29,6 +32,68 @@ import (
 const aiMaxContextBytes = 1024 * 1024
 const aiMaxContextMessages = 1000
 const aiMaxAttachmentRequestBytes = 70 * 1024 * 1024
+const MaxDirectAIRequestBytes = aiMaxAttachmentRequestBytes + 1024*1024
+
+var awsIMDSv6 = net.ParseIP("fd00:ec2::254")
+
+// isBlockedMetadataIP rejects link-local and cloud metadata addresses while
+// keeping loopback and RFC1918 addresses allowed for local/intranet LLMs.
+func isBlockedMetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if awsIMDSv6 != nil && ip.Equal(awsIMDSv6) {
+		return true
+	}
+	return false
+}
+
+func newAIHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			var safeIPs []net.IPAddr
+			for _, ipAddr := range ips {
+				if !isBlockedMetadataIP(ipAddr.IP) {
+					safeIPs = append(safeIPs, ipAddr)
+				}
+			}
+			if len(safeIPs) == 0 {
+				return nil, errors.New("connection to blocked metadata or link-local address refused")
+			}
+			var lastErr error
+			for _, ipAddr := range safeIPs {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		},
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
 
 // aiMaxDirectReplyBytes limits AI canvas replies. They are kept in the browser,
 // not posted to channels, so MaxMessageBytes does not apply.
@@ -205,7 +270,7 @@ func (s *Service) StartAI(ctx context.Context, logger *slog.Logger) error {
 	workerCtx, cancel := context.WithCancel(ctx)
 	d := &aiDispatcher{
 		ctx: workerCtx, cancel: cancel, queue: make(chan aiJob, 32), logger: logger,
-		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: newAIHTTPClient(),
 	}
 	s.ai = d
 	if err := s.ReloadAIAccounts(ctx); err != nil {
@@ -940,14 +1005,60 @@ func (s *Service) DirectAICall(ctx context.Context, userID string, req domain.AI
 		return nil, fmt.Errorf("%w: messages must not be empty", ErrInvalid)
 	}
 
+	if len(req.Attachments) > MaxAttachmentCount {
+		return nil, fmt.Errorf("%w: 添付ファイルは1回の送信につき%d件までです", ErrInvalid, MaxAttachmentCount)
+	}
+	validatedAttachments := make([]AIAttachmentPayload, 0, len(req.Attachments))
+	var totalAttBytes int64
+	for _, att := range req.Attachments {
+		ext := strings.ToLower(filepath.Ext(att.Name))
+		if !allowedAttachmentExtensions[ext] {
+			return nil, fmt.Errorf("%w: 対応していないファイル形式です（Excel, Word, PowerPoint, PDF, テキスト/データ形式のみ添付可能）", ErrInvalid)
+		}
+		cleanName := sanitizeFilename(att.Name)
+		raw, err := base64.StdEncoding.DecodeString(att.Data)
+		if err != nil {
+			return nil, fmt.Errorf("%w: 添付ファイルのデータ形式が正しくありません", ErrInvalid)
+		}
+		if len(raw) == 0 {
+			return nil, fmt.Errorf("%w: ファイルが空です", ErrInvalid)
+		}
+		if len(raw) > MaxAttachmentFileBytes {
+			return nil, fmt.Errorf("%w: ファイルサイズが上限（20 MiB）を超えています", ErrInvalid)
+		}
+		totalAttBytes += int64(len(raw))
+		if totalAttBytes > MaxAttachmentTotalBytes {
+			return nil, fmt.Errorf("%w: 添付ファイルの合計サイズが上限（50 MiB）を超えています", ErrInvalid)
+		}
+		validatedAttachments = append(validatedAttachments, AIAttachmentPayload{
+			Name:   cleanName,
+			Base64: att.Data,
+		})
+	}
+
 	today := time.Now().Format("2006-01-02")
+	quotaKey := userID + "\x00" + today
+	s.aiQuotaMu.Lock()
 	used, err := s.storage.GetAIDailyUsage(ctx, userID, today)
 	if err != nil {
+		s.aiQuotaMu.Unlock()
 		return nil, err
 	}
-	if s.aiDailyQuota > 0 && used >= s.aiDailyQuota {
+	if s.aiDailyQuota > 0 && used+s.aiQuotaPending[quotaKey] >= s.aiDailyQuota {
+		s.aiQuotaMu.Unlock()
 		return nil, ErrQuotaExceeded
 	}
+	s.aiQuotaPending[quotaKey]++
+	s.aiQuotaMu.Unlock()
+	defer func() {
+		s.aiQuotaMu.Lock()
+		if s.aiQuotaPending[quotaKey] <= 1 {
+			delete(s.aiQuotaPending, quotaKey)
+		} else {
+			s.aiQuotaPending[quotaKey]--
+		}
+		s.aiQuotaMu.Unlock()
+	}()
 
 	// Sliding window: up to the last 10 messages
 	msgs := req.Messages
@@ -968,25 +1079,25 @@ func (s *Service) DirectAICall(ctx context.Context, userID string, req domain.AI
 	}
 
 	maxBytes := aiMaxContextBytes
-	if len(req.Attachments) > 0 {
+	if len(validatedAttachments) > 0 {
 		maxBytes = aiMaxAttachmentRequestBytes
 	}
 
 	for i, m := range msgs {
 		role := m.Role
-		if role != "assistant" && role != "system" {
+		if role != "assistant" {
 			role = "user"
 		}
 		isLast := (i == len(msgs)-1)
-		if isLast && len(req.Attachments) > 0 {
+		if isLast && len(validatedAttachments) > 0 {
 			parts := []aiContentPart{
 				{Type: "text", Text: m.Content},
 			}
-			for _, att := range req.Attachments {
+			for _, att := range validatedAttachments {
 				parts = append(parts, aiContentPart{
 					Type: "file",
 					Name: att.Name,
-					Data: att.Data,
+					Data: att.Base64,
 				})
 			}
 			p.Messages = append(p.Messages, aiContextMessage{Role: role, Content: parts})

@@ -80,7 +80,7 @@ func (a *API) handleIncomingWebhook(w http.ResponseWriter, r *http.Request) {
 		threadRootSeq = payload.ThreadRootSeq
 	}
 
-	msg, err := a.service.PostWebhookMessage(r.Context(), webhookID, rawToken, text, threadRootSeq)
+	msg, channelID, err := a.service.PostWebhookMessageWithChannel(r.Context(), webhookID, rawToken, text, threadRootSeq)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -90,7 +90,7 @@ func (a *API) handleIncomingWebhook(w http.ResponseWriter, r *http.Request) {
 		"id":            msg.ID,
 		"seq":           msg.Seq,
 		"threadRootSeq": msg.ThreadRootSeq,
-		"channelId":     msg.UserID,
+		"channelId":     channelID,
 	})
 }
 
@@ -114,8 +114,7 @@ func (a *API) getAdminWebhook(w http.ResponseWriter, r *http.Request, userID, id
 
 func (a *API) createAdminWebhook(w http.ResponseWriter, r *http.Request, userID string) {
 	var in service.CreateWebhookInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	created, err := a.service.CreateWebhook(r.Context(), userID, in)
@@ -128,8 +127,7 @@ func (a *API) createAdminWebhook(w http.ResponseWriter, r *http.Request, userID 
 
 func (a *API) updateAdminWebhook(w http.ResponseWriter, r *http.Request, userID, id string) {
 	var in service.UpdateWebhookInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	updated, err := a.service.UpdateWebhook(r.Context(), userID, id, in)

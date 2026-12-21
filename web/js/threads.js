@@ -401,7 +401,27 @@ function renderThread(t, focusSeq = null, keepScroll = true) {
     if (pendingAI) {
         const pendingCard = document.createElement("article");
         pendingCard.className = "message ai-pending-message";
-        pendingCard.innerHTML = `<div class="head"><span>🤖 ${pendingAI.aiName}</span> · <em class="text-muted">回答を生成中…</em></div><div class="text"><div class="ai-thinking-indicator"><span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span><span>AIが返信を作成しています…</span></div></div>`;
+        const head = document.createElement("div");
+        head.className = "head";
+        const author = document.createElement("span");
+        author.textContent = `🤖 ${pendingAI.aiName}`;
+        const status = document.createElement("em");
+        status.className = "text-muted";
+        status.textContent = "回答を生成中…";
+        head.append(author, document.createTextNode(" · "), status);
+        const text = document.createElement("div");
+        text.className = "text";
+        const indicator = document.createElement("div");
+        indicator.className = "ai-thinking-indicator";
+        const spinner = document.createElement("span");
+        spinner.className = "spinner-border spinner-border-sm text-primary";
+        spinner.setAttribute("role", "status");
+        spinner.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.textContent = "AIが返信を作成しています…";
+        indicator.append(spinner, label);
+        text.append(indicator);
+        pendingCard.append(head, text);
         $("threadReplies").append(pendingCard);
     }
     $("threadOlder").classList.toggle("hidden", !t.before);

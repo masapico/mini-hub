@@ -60,7 +60,8 @@ type API struct {
 	apps    func(ctx context.Context, groups []string) ([]AppLink, error)
 	// oidcClients enables managing OpenID Connect client applications; it is
 	// set when minihub runs as an OpenID Provider.
-	oidcClients bool
+	oidcClients       bool
+	disconnectSession func(sessionHash string)
 }
 
 // auditedRequest reports whether a request changes users, groups or admin
@@ -109,6 +110,11 @@ func WithOIDCClientAdmin() Option {
 	return func(a *API) { a.oidcClients = true }
 }
 
+// WithSessionDisconnector closes WebSocket connections belonging to a logged-out session.
+func WithSessionDisconnector(fn func(sessionHash string)) Option {
+	return func(a *API) { a.disconnectSession = fn }
+}
+
 func New(svc *service.Service, auth Authenticator, logger *slog.Logger, options ...Option) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -122,6 +128,8 @@ func New(svc *service.Service, auth Authenticator, logger *slog.Logger, options 
 
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	if strings.HasPrefix(r.URL.Path, "/api/webhooks/") && r.Method == http.MethodPost {
 		a.handleIncomingWebhook(w, r)
 		return
@@ -141,9 +149,16 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/api/auth/logout" && r.Method == http.MethodPost {
+			var sessionHash string
+			if hasher, ok := a.auth.(interface{ SessionHash(*http.Request) string }); ok {
+				sessionHash = hasher.SessionHash(r)
+			}
 			if err := sessionAuth.Logout(w, r); err != nil {
 				a.writeError(w, err)
 				return
+			}
+			if a.disconnectSession != nil && sessionHash != "" {
+				a.disconnectSession(sessionHash)
 			}
 			a.logger.Info("audit: logout", "actorId", userID)
 			w.WriteHeader(http.StatusNoContent)
@@ -901,7 +916,16 @@ func (a *API) changePassword(w http.ResponseWriter, r *http.Request, userID stri
 		a.writeError(w, service.ErrForbidden)
 		return
 	}
-	if err := sessionAuth.RefreshCurrentSession(r, generation); err != nil {
+	if rotator, ok := a.auth.(interface {
+		RotateCurrentSession(http.ResponseWriter, *http.Request, uint64) (string, error)
+	}); ok {
+		newCSRF, err := rotator.RotateCurrentSession(w, r, generation)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		w.Header().Set("X-CSRF-Token", newCSRF)
+	} else if err := sessionAuth.RefreshCurrentSession(r, generation); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -1167,7 +1191,9 @@ func (a *API) messages(w http.ResponseWriter, r *http.Request, userID, channelID
 }
 
 func (a *API) uploadAttachment(w http.ResponseWriter, r *http.Request, userID, channelID string) {
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	const maxMultipartBytes = service.MaxAttachmentFileBytes + (1 << 20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxMultipartBytes)
+	if err := r.ParseMultipartForm(maxMultipartBytes); err != nil {
 		a.writeError(w, fmt.Errorf("%w: アップロードデータを解析できません", service.ErrInvalid))
 		return
 	}
@@ -1331,9 +1357,15 @@ func queryOptionalInt(r *http.Request, name string) (*int64, error) {
 }
 
 func (a *API) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	return a.decodeWithLimit(w, r, dst, maxRequestBytes, true)
+}
+
+func (a *API) decodeWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, disallowUnknown bool) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
+	if disallowUnknown {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(dst); err != nil {
 		a.writeError(w, fmt.Errorf("%w: リクエスト本文のJSON形式が正しくありません", service.ErrInvalid))
 		return false
@@ -1363,7 +1395,7 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrConflict):
 		status, message = http.StatusConflict, "IDは重複できません"
 	case errors.Is(err, service.ErrStale):
-		status, message = http.StatusConflict, "予定調整が更新されています。再読み込みしてください"
+		status, message = http.StatusConflict, "データが更新されています。再読み込みしてください"
 	case errors.Is(err, service.ErrRateLimited):
 		status, message = http.StatusTooManyRequests, "リクエスト回数の上限を超えました。しばらく待ってから再試行してください"
 	case errors.Is(err, service.ErrAIUnavailable):
@@ -1414,8 +1446,7 @@ func (a *API) getAdminAIAccount(w http.ResponseWriter, r *http.Request, userID, 
 
 func (a *API) createAdminAIAccount(w http.ResponseWriter, r *http.Request, userID string) {
 	var in domain.AIAccount
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	created, err := a.service.CreateAIAccount(r.Context(), userID, in)
@@ -1428,8 +1459,7 @@ func (a *API) createAdminAIAccount(w http.ResponseWriter, r *http.Request, userI
 
 func (a *API) updateAdminAIAccount(w http.ResponseWriter, r *http.Request, userID, id string) {
 	var in domain.AIAccount
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		a.writeError(w, service.ErrInvalid)
+	if !a.decodeWithLimit(w, r, &in, maxRequestBytes, false) {
 		return
 	}
 	updated, err := a.service.UpdateAIAccount(r.Context(), userID, id, in, in.Token == "" && in.TokenEnv == "")
@@ -1450,9 +1480,11 @@ func (a *API) deleteAdminAIAccount(w http.ResponseWriter, r *http.Request, userI
 
 func (a *API) directAI(w http.ResponseWriter, r *http.Request, userID string) {
 	var input domain.AIDirectRequest
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxDirectAIRequestBytes)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&input); err != nil {
 		a.logger.Warn("directAI decode failed", "error", err, "userId", userID)
-		a.writeError(w, fmt.Errorf("%w: invalid JSON body: %v", service.ErrInvalid, err))
+		a.writeError(w, fmt.Errorf("%w: invalid JSON body", service.ErrInvalid))
 		return
 	}
 	// The server-wide WriteTimeout is shorter than AI response times; extend it for this request.

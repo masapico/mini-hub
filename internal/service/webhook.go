@@ -282,48 +282,54 @@ func (s *Service) DeleteWebhook(ctx context.Context, actorID, id string) error {
 }
 
 func (s *Service) PostWebhookMessage(ctx context.Context, webhookID, rawToken, text string, threadRootSeq int64) (domain.Message, error) {
+	msg, _, err := s.PostWebhookMessageWithChannel(ctx, webhookID, rawToken, text, threadRootSeq)
+	return msg, err
+}
+
+// PostWebhookMessageWithChannel posts a webhook message and also returns its destination channel ID.
+func (s *Service) PostWebhookMessageWithChannel(ctx context.Context, webhookID, rawToken, text string, threadRootSeq int64) (domain.Message, string, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" || webhookID == "" {
-		return domain.Message{}, ErrUnauthenticated
+		return domain.Message{}, "", ErrUnauthenticated
 	}
 
 	wh, err := s.storage.GetWebhook(ctx, webhookID)
 	if errors.Is(err, os.ErrNotExist) {
-		return domain.Message{}, ErrUnauthenticated
+		return domain.Message{}, "", ErrUnauthenticated
 	}
 	if err != nil {
-		return domain.Message{}, err
+		return domain.Message{}, "", err
 	}
 
 	tokenHash := hashWebhookToken(rawToken)
 	if subtle.ConstantTimeCompare([]byte(wh.TokenHash), []byte(tokenHash)) != 1 {
-		return domain.Message{}, ErrUnauthenticated
+		return domain.Message{}, "", ErrUnauthenticated
 	}
 
 	if !wh.Enabled {
-		return domain.Message{}, ErrForbidden
+		return domain.Message{}, "", ErrForbidden
 	}
 
 	ch, err := s.channel(ctx, wh.ChannelID)
 	if err != nil {
-		return domain.Message{}, err
+		return domain.Message{}, "", err
 	}
 	if ch.ArchivedAt != nil {
-		return domain.Message{}, ErrForbidden
+		return domain.Message{}, "", ErrForbidden
 	}
 
 	if !s.webhookLimiter.allow(wh.ID, time.Now()) {
-		return domain.Message{}, ErrRateLimited
+		return domain.Message{}, "", ErrRateLimited
 	}
 
 	text = strings.TrimSpace(text)
 	if text == "" || len([]byte(text)) > MaxMessageBytes {
-		return domain.Message{}, fmt.Errorf("%w: メッセージは空にせず、%dバイト以内にしてください", ErrInvalid, MaxMessageBytes)
+		return domain.Message{}, "", fmt.Errorf("%w: メッセージは空にせず、%dバイト以内にしてください", ErrInvalid, MaxMessageBytes)
 	}
 
 	recipients, err := s.mentionRecipients(ctx, wh.ID, wh.ChannelID, text)
 	if err != nil {
-		return domain.Message{}, err
+		return domain.Message{}, "", err
 	}
 
 	webhookInfo := &domain.WebhookMessageInfo{
@@ -339,16 +345,16 @@ func (s *Service) PostWebhookMessage(ctx context.Context, webhookID, rawToken, t
 
 		parent, err := s.storage.GetMessage(ctx, wh.ChannelID, threadRootSeq)
 		if errors.Is(err, os.ErrNotExist) {
-			return domain.Message{}, ErrNotFound
+			return domain.Message{}, "", ErrNotFound
 		}
 		if err != nil {
-			return domain.Message{}, err
+			return domain.Message{}, "", err
 		}
 		if parent.ThreadRootSeq != 0 {
-			return domain.Message{}, fmt.Errorf("%w: 返信をスレッドの起点にはできません", ErrInvalid)
+			return domain.Message{}, "", fmt.Errorf("%w: 返信をスレッドの起点にはできません", ErrInvalid)
 		}
 		if parent.WithdrawnAt != nil {
-			return domain.Message{}, ErrInvalid
+			return domain.Message{}, "", ErrInvalid
 		}
 
 		m, err := s.storage.AddMessage(ctx, wh.ChannelID, domain.Message{
@@ -359,7 +365,7 @@ func (s *Service) PostWebhookMessage(ctx context.Context, webhookID, rawToken, t
 			MentionUserIDs: recipients,
 		})
 		if err != nil {
-			return domain.Message{}, err
+			return domain.Message{}, "", err
 		}
 		committed = m
 
@@ -377,7 +383,7 @@ func (s *Service) PostWebhookMessage(ctx context.Context, webhookID, rawToken, t
 			MentionUserIDs: recipients,
 		})
 		if err != nil {
-			return domain.Message{}, err
+			return domain.Message{}, "", err
 		}
 		committed = m
 
@@ -387,6 +393,6 @@ func (s *Service) PostWebhookMessage(ctx context.Context, webhookID, rawToken, t
 	}
 
 	_ = s.storage.TouchWebhookUsed(ctx, wh.ID, time.Now().UTC())
-	return committed, nil
+	return committed, wh.ChannelID, nil
 }
 

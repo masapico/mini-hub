@@ -432,14 +432,15 @@ func TestSelfPasswordChangeKeepsCurrentSessionAndRevokesOthers(t *testing.T) {
 	if changed.Code != http.StatusNoContent {
 		t.Fatalf("change status=%d body=%s", changed.Code, changed.Body.String())
 	}
-	for name, cookie := range map[string]*http.Cookie{"current": current, "other": other} {
+	rotated := changed.Result().Cookies()[0]
+	for name, cookie := range map[string]*http.Cookie{"rotated": rotated, "old": current, "other": other} {
 		check := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 		check.AddCookie(cookie)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, check)
-		want := http.StatusOK
-		if name == "other" {
-			want = http.StatusUnauthorized
+		want := http.StatusUnauthorized
+		if name == "rotated" {
+			want = http.StatusOK
 		}
 		if response.Code != want {
 			t.Fatalf("%s session status=%d want=%d", name, response.Code, want)

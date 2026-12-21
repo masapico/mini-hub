@@ -51,6 +51,8 @@ type Hub struct {
 	authenticate     AuthenticateFunc
 	authorizeRead    AuthorizeFunc
 	authorizePost    AuthorizeFunc
+	resolveSession   func(*http.Request) (string, time.Time)
+	validateSession  func(context.Context, string) bool
 	logger           *slog.Logger
 	mu               sync.RWMutex
 	clients          map[*client]struct{}
@@ -75,6 +77,8 @@ type client struct {
 	hub         *Hub
 	conn        *websocket.Conn
 	userID      string
+	sessionHash string
+	expiresAt   time.Time
 	send        chan Event
 	done        chan struct{}
 	closeOnce   sync.Once
@@ -114,11 +118,22 @@ func New(authenticate AuthenticateFunc, authorizeRead, authorizePost AuthorizeFu
 
 func (h *Hub) SetPresenceMembers(fn PresenceMembersFunc) { h.presenceMembers = fn }
 
+// SetSessionValidator wires session identity and revocation checks into long-lived WebSockets.
+func (h *Hub) SetSessionValidator(resolve func(*http.Request) (string, time.Time), validate func(context.Context, string) bool) {
+	h.resolveSession = resolve
+	h.validateSession = validate
+}
+
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.authenticate(r)
 	if err != nil || userID == "" {
 		http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
 		return
+	}
+	var sessionHash string
+	var expiresAt time.Time
+	if h.resolveSession != nil {
+		sessionHash, expiresAt = h.resolveSession(r)
 	}
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -127,7 +142,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	typingID := strconv.FormatUint(h.nextClientID.Add(1), 36)
 	// The opaque connection identifier lets recipients aggregate multiple tabs for one user.
-	c := &client{hub: h, conn: conn, userID: userID, typingID: typingID, send: make(chan Event, 32), done: make(chan struct{})}
+	c := &client{hub: h, conn: conn, userID: userID, sessionHash: sessionHash, expiresAt: expiresAt, typingID: typingID, send: make(chan Event, 32), done: make(chan struct{})}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -331,6 +346,24 @@ func (h *Hub) DisconnectUser(userID string) {
 	clients := make([]*client, 0)
 	for c := range h.clients {
 		if c.userID == userID {
+			clients = append(clients, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range clients {
+		c.close()
+	}
+}
+
+// DisconnectSession closes every WebSocket attached to the given session hash.
+func (h *Hub) DisconnectSession(sessionHash string) {
+	if sessionHash == "" {
+		return
+	}
+	h.mu.RLock()
+	clients := make([]*client, 0)
+	for c := range h.clients {
+		if c.sessionHash == sessionHash {
 			clients = append(clients, c)
 		}
 	}
@@ -559,6 +592,12 @@ func (c *client) writePump() {
 			_ = c.conn.WriteMessage(websocket.CloseMessage, nil)
 			return
 		case <-ticker.C:
+			if !c.expiresAt.IsZero() && !time.Now().Before(c.expiresAt) {
+				return
+			}
+			if c.sessionHash != "" && c.hub.validateSession != nil && !c.hub.validateSession(context.Background(), c.sessionHash) {
+				return
+			}
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/mail"
 	"os"
 	"regexp"
@@ -202,13 +203,14 @@ type Service struct {
 	attachmentMgr       *AttachmentManager
 	webhookLimiter      *webhookRateLimiter
 	pollMu              sync.Mutex
-	mu                  sync.Mutex
 	userMu              sync.Mutex
 	groupMu             sync.RWMutex
 	oidcClientMu        sync.Mutex
 	presenceMu          sync.Mutex
 	presenceMembers     map[string][]string
-	locks               map[string]*sync.Mutex
+	locks               [256]sync.Mutex
+	aiQuotaMu           sync.Mutex
+	aiQuotaPending      map[string]int
 	publisher           MessagePublisher
 	selfPasswordChange  bool
 	mentionRetention    time.Duration
@@ -246,8 +248,8 @@ func NewWithOptions(store storage.Storage, selfPasswordChange bool, mentionReten
 		storage:             store,
 		attachmentMgr:       newAttachmentManager(),
 		webhookLimiter:      newWebhookRateLimiter(),
-		locks:               make(map[string]*sync.Mutex),
 		presenceMembers:     make(map[string][]string),
+		aiQuotaPending:      make(map[string]int),
 		selfPasswordChange:  selfPasswordChange,
 		mentionRetention:    mentionRetention,
 		aiCanvasEnabled:     true,
@@ -1909,12 +1911,9 @@ func (s *Service) channel(ctx context.Context, id string) (*domain.Channel, erro
 }
 
 func (s *Service) channelLock(id string) *sync.Mutex {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.locks[id] == nil {
-		s.locks[id] = new(sync.Mutex)
-	}
-	return s.locks[id]
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return &s.locks[h.Sum32()%uint32(len(s.locks))]
 }
 
 func member(members []string, id string) bool {

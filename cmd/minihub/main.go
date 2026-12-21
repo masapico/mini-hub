@@ -57,7 +57,7 @@ func run() (runErr error) {
 		return retention(os.Args[2:])
 	}
 	configPath := flag.String("config", config.DefaultFilename, "configuration file")
-	addr := flag.String("addr", "127.0.0.1:8080", "HTTP or HTTPS listen address")
+	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	basePath := flag.String("base-path", "", "URL base path (for example /hub)")
 	dataDir := flag.String("data", "data", "persistent data directory")
 	secureCookie := flag.Bool("secure-cookie", false, "send the session cookie only over HTTPS")
@@ -92,12 +92,6 @@ func run() (runErr error) {
 	if err := cfg.Auth.Validate(*basePath); err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
-
-	tlsConfig, err := loadServerTLS(cfg.Server.TLS)
-	if err != nil {
-		return err
-	}
-	*secureCookie = *secureCookie || cfg.Server.TLS.Enabled
 	levels := map[string]slog.Level{"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn, "error": slog.LevelError}
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		return fmt.Errorf("create data directory for server log: %w", err)
@@ -107,6 +101,9 @@ func run() (runErr error) {
 		return fmt.Errorf("open server log: %w", err)
 	}
 	logger = slog.New(slog.NewJSONHandler(logFile, &slog.HandlerOptions{Level: levels[cfg.Logging.Level]}))
+	if cfg.Server.HasLegacyTLS() {
+		logger.Warn("server.tls is deprecated and ignored; terminate HTTPS at a reverse proxy and set server.secureCookie: true")
+	}
 	store, err := backend.Open(*dataDir)
 	if err != nil {
 		logger.Error("initialize storage", "error", err)
@@ -138,6 +135,13 @@ func run() (runErr error) {
 	sessions := auth.NewManagerWithCookiePath(store, *secureCookie, ttl, *basePath+"/")
 	hub := realtime.New(sessions.Authenticate, svc.CanReadChannel, svc.CanPostChannel, logger)
 	hub.SetPresenceMembers(svc.PresenceMemberIDs)
+	hub.SetSessionValidator(func(r *http.Request) (string, time.Time) {
+		info, err := sessions.Session(r)
+		if err != nil {
+			return "", time.Time{}
+		}
+		return info.Hash, info.ExpiresAt
+	}, sessions.ValidateSession)
 	svc.SetMessagePublisher(hub)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -172,7 +176,7 @@ func run() (runErr error) {
 		}
 	}
 	mux := http.NewServeMux()
-	var apiOptions []httpapi.Option
+	apiOptions := []httpapi.Option{httpapi.WithSessionDisconnector(hub.DisconnectSession)}
 	webOptions := web.Options{BasePath: *basePath, WorkspaceTitle: cfg.UI.WorkspaceTitle, LoginMessage: cfg.UI.LoginMessage, NetworkPathMode: cfg.Features.NetworkPathMode, OSNotificationsEnabled: &cfg.Notifications.OSNotificationsEnabled, AICanvasEnabled: &cfg.Features.AICanvasEnabled}
 	webOptions.IsAdmin = func(r *http.Request, userID string) bool {
 		return svc.RequireAdmin(r.Context(), userID) == nil
@@ -204,13 +208,8 @@ func run() (runErr error) {
 	mux.Handle("/api/realtime", hub)
 	mux.Handle("/api/", httpapi.New(svc, sessions, logger, apiOptions...))
 	mux.Handle("/", web.Handler(sessions, webOptions))
-	server := &http.Server{Addr: *addr, Handler: web.Mount(*basePath, mux), ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
-	server.TLSConfig = tlsConfig
-	scheme := "http"
-	if tlsConfig != nil {
-		scheme = "https"
-	}
-	logger.Info("minihub listening", "scheme", scheme, "address", *addr, "basePath", *basePath, "data", *dataDir, "storage", "sqlite")
+	server := &http.Server{Addr: *addr, Handler: web.SecurityHeaders(web.Mount(*basePath, mux), *secureCookie), ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	logger.Info("minihub listening", "scheme", "http", "address", *addr, "basePath", *basePath, "data", *dataDir, "storage", "sqlite")
 	if runtime.GOOS == "windows" {
 		requested, closeEvent, err := shutdown.Listen(*dataDir)
 		if err != nil {
@@ -226,7 +225,7 @@ func run() (runErr error) {
 		}()
 	}
 	serverErr := make(chan error, 1)
-	go func() { serverErr <- listenAndServe(server) }()
+	go func() { serverErr <- server.ListenAndServe() }()
 	select {
 	case err := <-serverErr:
 		hub.Close()

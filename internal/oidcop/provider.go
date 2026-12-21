@@ -134,8 +134,16 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	promptNone := slices.Contains(req.Request.Prompt, oidc.PromptNone)
+	promptLogin := slices.Contains(req.Request.Prompt, oidc.PromptLogin)
+	if promptNone && promptLogin {
+		p.fail(w, r, req, oidc.ErrInvalidRequest().WithDescription("prompt=none and prompt=login cannot be combined"))
+		return
+	}
 	info, err := p.sessions.Session(r)
 	needLogin := err != nil
+	if err == nil && promptLogin && info.AuthTime.Before(req.CreatedAt) {
+		needLogin = true
+	}
 	if err == nil && req.Request.MaxAge != nil && info.AuthTime.Before(req.CreatedAt) &&
 		time.Since(info.AuthTime) > time.Duration(*req.Request.MaxAge)*time.Second {
 		needLogin = true
@@ -176,6 +184,7 @@ var errorTemplate = template.Must(template.New("error").Parse(`<!doctype html><h
 
 func (p *Provider) errorPage(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_ = errorTemplate.Execute(w, struct{ Message, Home string }{message, p.basePath + "/"})
 }

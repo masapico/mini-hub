@@ -28,23 +28,26 @@ type UI struct {
 	LoginMessage   string `json:"loginMessage"`
 }
 type Server struct {
-	TLS           TLS    `json:"tls"`
 	ListenAddress string `json:"listenAddress"`
 	BasePath      string `json:"basePath"`
 	DataDir       string `json:"dataDir"`
 	SecureCookie  bool   `json:"secureCookie"`
 	SessionTTL    string `json:"sessionTTL"`
+	// LegacyTLS accepts server.tls from older configurations so deployments
+	// with enabled=false keep loading while enabled=true is explicitly rejected.
+	LegacyTLS json.RawMessage `json:"tls,omitempty"`
+}
+
+// HasLegacyTLS reports whether the configuration still contains a server.tls block.
+func (s Server) HasLegacyTLS() bool {
+	raw := strings.TrimSpace(string(s.LegacyTLS))
+	return raw != "" && raw != "null" && raw != "{}"
 }
 type Features struct {
 	SelfPasswordChange  bool   `json:"selfPasswordChange"`
 	NetworkPathMode     string `json:"networkPathMode"`
 	AICanvasEnabled     bool   `json:"aiCanvasEnabled"`
 	AIDailyQuota        int    `json:"aiDailyQuota"`
-}
-type TLS struct {
-	Enabled  bool   `json:"enabled"`
-	CertFile string `json:"certFile"`
-	KeyFile  string `json:"keyFile"`
 }
 type Notifications struct {
 	OSNotificationsEnabled bool `json:"osNotificationsEnabled"`
@@ -134,12 +137,17 @@ func Load(path string, explicit bool) (Config, bool, error) {
 	if err != nil {
 		return cfg, false, err
 	}
-	if cfg.Server.TLS.Enabled && (cfg.Server.TLS.CertFile == "" || cfg.Server.TLS.KeyFile == "") {
-		return cfg, false, errors.New("server.tls.certFile and server.tls.keyFile are required when TLS is enabled")
-	}
-	for _, file := range []*string{&cfg.Server.TLS.CertFile, &cfg.Server.TLS.KeyFile} {
-		if *file != "" && !filepath.IsAbs(*file) {
-			*file = filepath.Join(filepath.Dir(path), *file)
+	if cfg.Server.HasLegacyTLS() {
+		var legacy struct {
+			Enabled  bool   `json:"enabled"`
+			CertFile string `json:"certFile"`
+			KeyFile  string `json:"keyFile"`
+		}
+		if err := json.Unmarshal(cfg.Server.LegacyTLS, &legacy); err != nil {
+			return cfg, false, fmt.Errorf("decode config: %w", err)
+		}
+		if legacy.Enabled {
+			return cfg, false, errors.New("server.tls has been removed; terminate HTTPS at a reverse proxy and set server.secureCookie: true")
 		}
 	}
 	if cfg.Server.ListenAddress == "" {
