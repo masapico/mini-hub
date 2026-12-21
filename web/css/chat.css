@@ -1225,16 +1225,34 @@
     fill: currentColor;
 }
 
-/* Phase 3: subtle shortcut hint under composer editors */
+/* Phase 3: subtle shortcut hint inside composer toolbars */
 .composer-shortcut-hint {
-    padding: 0 12px 6px;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
     font-size: var(--fs-xs);
     color: var(--muted);
     text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     user-select: none;
 }
-@media (max-width: 720px) {
+.composer-shortcut-hint:has(+ .editor-limit:not(:empty)) {
+    display: none;
+}
+.tools .composer-shortcut-hint + .editor-limit:empty,
+.thread-tools .composer-shortcut-hint + .editor-limit:empty {
+    margin-left: 0;
+    padding: 0;
+}
+.thread-tools .composer-shortcut-hint + .editor-limit:empty + #threadSend {
+    margin-left: 0;
+}
+@media (max-width: 980px) {
     .composer-shortcut-hint { display: none; }
+}
+@media (max-width: 720px) {
     .jump-to-latest { right: 12px; bottom: 10px; }
 }
 

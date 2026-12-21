@@ -1,20 +1,20 @@
 const S = {
-        basePath: (typeof Minihub !== "undefined" && Minihub.basePath) || document.documentElement?.dataset?.basePath || "",
-        csrf: "",
-        me: null,
-        channels: [],
-        channel: null,
-        msgs: [],
-        ws: null,
-        unread: new Map(),
-        groups: new Map(),
-		aiAccounts: [],
-		managedAIAccounts: [],
-		selectedAIID: "",
-		stagedAttachments: [],
-		sending: false,
-		unreadWhileScrolledUp: false,
-    },
+    basePath: (typeof Minihub !== "undefined" && Minihub.basePath) || document.documentElement?.dataset?.basePath || "",
+    csrf: "",
+    me: null,
+    channels: [],
+    channel: null,
+    msgs: [],
+    ws: null,
+    unread: new Map(),
+    groups: new Map(),
+    aiAccounts: [],
+    managedAIAccounts: [],
+    selectedAIID: "",
+    stagedAttachments: [],
+    sending: false,
+    unreadWhileScrolledUp: false,
+},
     $ = (x) => document.getElementById(x),
     nameSegmenter = typeof Intl.Segmenter === "function"
         ? new Intl.Segmenter("ja", { granularity: "grapheme" }) : null,
@@ -35,7 +35,7 @@ const S = {
 window.S = S;
 
 function messageDisplayText(message) {
-	if (message.withdrawnAt) return "取り消されました";
+    if (message.withdrawnAt) return "取り消されました";
     const legacyPollPrefix = "投票を開始しました: ";
     return message.pollRef && message.text.startsWith(legacyPollPrefix)
         ? "アンケートを開始しました: " + message.text.slice(legacyPollPrefix.length)
@@ -51,16 +51,16 @@ function messageAuthor(message) {
 function aiCandidates(query = "") {
     const normalized = query.trim().toLocaleLowerCase("ja-JP");
     return S.aiAccounts.filter(a => !normalized || `${a.id} ${a.name}`.toLocaleLowerCase("ja-JP").includes(normalized))
-        .map(a => ({id: `ai:${a.id}`, name: a.name}))
+        .map(a => ({ id: `ai:${a.id}`, name: a.name }))
         .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function withdrawnNotice(message) {
-	const box=document.createElement("span");box.className="withdrawn-notice";
-	const mark=document.createElement("span");mark.className="withdrawn-notice-icon";mark.innerHTML=icon("slash-circle");
-	const label=document.createElement("span");
-	label.textContent=message.withdrawnKind==="poll"?"アンケートは取り消されました":"このメッセージは取り消されました";
-	box.append(mark,label);return box;
+    const box = document.createElement("span"); box.className = "withdrawn-notice";
+    const mark = document.createElement("span"); mark.className = "withdrawn-notice-icon"; mark.innerHTML = icon("slash-circle");
+    const label = document.createElement("span");
+    label.textContent = message.withdrawnKind === "poll" ? "アンケートは取り消されました" : "このメッセージは取り消されました";
+    box.append(mark, label); return box;
 }
 
 function renderChannelAction(channel = S.channel) {
@@ -258,7 +258,7 @@ function createMessageCopyButton(message) {
                 await navigator.clipboard.writeText(textToCopy);
                 ok = true;
             }
-        } catch (_) {}
+        } catch (_) { }
         if (!ok) ok = fallbackCopyText(textToCopy);
         if (ok) {
             note("メッセージをコピーしました", false, false);
@@ -281,8 +281,8 @@ const isMacPlatform = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigat
 const shortcutMod = isMacPlatform ? "⌘" : "Ctrl";
 document.querySelectorAll(".composer-shortcut-hint").forEach((el) => {
     el.textContent = el.dataset.shortcutScope === "main"
-        ? `${shortcutMod}+Enter で送信 · Enter で改行 · ${shortcutMod}+K でチャンネル切替`
-        : `${shortcutMod}+Enter で送信 · Enter で改行`;
+        ? `${shortcutMod}+Enter で送信 · Enter で改行`
+        : `${shortcutMod}+Enter で送信`;
 });
 if ($("channelSearch")) {
     $("channelSearch").placeholder = `チャンネルを検索 (${shortcutMod}+K)`;
@@ -466,7 +466,7 @@ function fallbackCopyText(text) {
     document.body.append(input);
     input.select();
     let copied = false;
-    try { copied = document.execCommand("copy"); } catch (_) {}
+    try { copied = document.execCommand("copy"); } catch (_) { }
     input.remove();
     return copied;
 }
@@ -478,7 +478,7 @@ async function copyNetworkPath(path, pathElement) {
             await navigator.clipboard.writeText(path);
             copied = true;
         }
-    } catch (_) {}
+    } catch (_) { }
     if (!copied) copied = fallbackCopyText(path);
     if (copied) {
         note("共有パスをコピーしました", false, false);
@@ -723,7 +723,7 @@ function processMarkdownDOM(container) {
                     await navigator.clipboard.writeText(textToCopy);
                     ok = true;
                 }
-            } catch (_) {}
+            } catch (_) { }
             if (!ok) ok = fallbackCopyText(textToCopy);
             if (ok) {
                 copyBtn.classList.add("copied");
@@ -863,17 +863,17 @@ function serializeEditorNode(node) {
     if (node.dataset?.mentionToken) return node.dataset.mentionToken;
     const children = serializeEditorChildren(node);
     switch (node.tagName) {
-    case "BR": return "\n";
-    case "B": case "STRONG": return `**${children}**`;
-    case "U": return children;
-    case "S": case "STRIKE": return `~~${children}~~`;
-    case "A": {
-        const href = safeLinkURL(node.getAttribute("href") || "");
-        return href ? `[${children}](${href.replace(/[()\\]/g, "\\$&")})` : children;
-    }
-    case "BLOCKQUOTE": return children.replace(/\n+$/, "").split("\n").map((line) => `> ${line}`).join("\n");
-    case "DIV": case "P": return children;
-    default: return children;
+        case "BR": return "\n";
+        case "B": case "STRONG": return `**${children}**`;
+        case "U": return children;
+        case "S": case "STRIKE": return `~~${children}~~`;
+        case "A": {
+            const href = safeLinkURL(node.getAttribute("href") || "");
+            return href ? `[${children}](${href.replace(/[()\\]/g, "\\$&")})` : children;
+        }
+        case "BLOCKQUOTE": return children.replace(/\n+$/, "").split("\n").map((line) => `> ${line}`).join("\n");
+        case "DIV": case "P": return children;
+        default: return children;
     }
 }
 
@@ -993,7 +993,7 @@ function updateFormatButtons(root = editor, toolbar = document.querySelector(".c
             active = command === "quote"
                 ? document.queryCommandValue("formatBlock").toLowerCase() === "blockquote"
                 : document.queryCommandState(command);
-        } catch (_) {}
+        } catch (_) { }
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
     }
@@ -1231,7 +1231,7 @@ function handleEditorPaste(event) {
     let inserted = false;
     try {
         inserted = document.execCommand("insertText", false, clean);
-    } catch (_) {}
+    } catch (_) { }
 
     if (!inserted && target) {
         const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
@@ -1254,7 +1254,7 @@ window.sanitizePastedText = sanitizePastedText;
 window.handleEditorPaste = handleEditorPaste;
 window.editorValue = editorValue;
 
-function installRichEditor(root, {toolbar, limit, sendButton, sync, onInput}) {
+function installRichEditor(root, { toolbar, limit, sendButton, sync, onInput }) {
     Object.defineProperties(root, {
         value: {
             configurable: true,
@@ -1337,17 +1337,17 @@ async function send() {
             `/api/channels/${channelID}/messages`,
             { method: "POST", body: JSON.stringify({ text, attachmentIds }) },
         );
-		stopTyping();
+        stopTyping();
         S.stagedAttachments = [];
         renderStagedAttachments();
         $("input").value = "";
-		advanceLocalRead(channelID, message.seq);
-		api(`/api/channels/${encodeURIComponent(channelID)}/read`, {
-			method: "PUT",
-			body: JSON.stringify({ seq: message.seq }),
-		}).catch((error) =>
-			note(`メッセージは送信されましたが、既読状態を更新できません: ${error.message}`, true),
-		);
+        advanceLocalRead(channelID, message.seq);
+        api(`/api/channels/${encodeURIComponent(channelID)}/read`, {
+            method: "PUT",
+            body: JSON.stringify({ seq: message.seq }),
+        }).catch((error) =>
+            note(`メッセージは送信されましたが、既読状態を更新できません: ${error.message}`, true),
+        );
         S.unreadWhileScrolledUp = false;
         focusMessage(message.seq, channelID);
         catchup();
@@ -1531,7 +1531,7 @@ function loadLocalNotifications() {
     renderNotificationCenter();
 }
 function saveLocalNotifications() {
-    try { localStorage.setItem(notificationStorageKey(), JSON.stringify(S.localNotifications.slice(0, 100))); } catch (_) {}
+    try { localStorage.setItem(notificationStorageKey(), JSON.stringify(S.localNotifications.slice(0, 100))); } catch (_) { }
 }
 function storeLocalNotification(message, type) {
     if (!S.me) return;
@@ -1681,7 +1681,7 @@ $("clearNotifications").onclick = async () => {
         danger: true,
     })) return;
     S.localNotifications = [];
-    try { localStorage.removeItem(notificationStorageKey()); } catch (_) {}
+    try { localStorage.removeItem(notificationStorageKey()); } catch (_) { }
     renderNotificationCenter();
 };
 if ($("clearAllNotificationsBtn")) {
@@ -1694,7 +1694,7 @@ if ($("clearAllNotificationsBtn")) {
             danger: true,
         })) return;
         S.localNotifications = [];
-        try { localStorage.removeItem(notificationStorageKey()); } catch (_) {}
+        try { localStorage.removeItem(notificationStorageKey()); } catch (_) { }
         const unreadMentions = (S.mentions || []).filter((m) => !m.readAt);
         if (unreadMentions.length) {
             await Promise.allSettled(
@@ -1731,12 +1731,12 @@ $("passwordForm").onsubmit = async (event) => {
 api("/api/me")
     .then(async (me) => {
         setup(me);
-		await loadMentions();
+        await loadMentions();
         await loadChannels();
         realtime();
         if (typeof refreshParticipatingThreads === "function") refreshParticipatingThreads();
     })
-    .catch(() => {});
+    .catch(() => { });
 // UI state enhancements: persisted unread state and serialized message catch-up.
 S.read = new Map();
 S.directory = new Map();
@@ -1780,9 +1780,9 @@ function updateOwnTyping() {
     const thread = typeof T === "undefined" ? null : T.current;
     let scope = null;
     if (thread && !threadInput.disabled && document.activeElement === threadInput && threadInput.value.trim())
-        scope = {channelID: thread.channel, threadRootSeq: thread.root};
+        scope = { channelID: thread.channel, threadRootSeq: thread.root };
     else if (S.channel?.id && !mainInput.disabled && document.activeElement === mainInput && mainInput.value.trim())
-        scope = {channelID: S.channel.id, threadRootSeq: 0};
+        scope = { channelID: S.channel.id, threadRootSeq: 0 };
     if (!scope) {
         stopTyping();
         return;
@@ -1839,7 +1839,7 @@ function handleTypingEvent(message) {
 
 function advanceLocalRead(channelID, seq) {
     const current = S.read.get(channelID) || {};
-    const status = {...current, lastReadSeq: Math.max(current.lastReadSeq || 0, seq)};
+    const status = { ...current, lastReadSeq: Math.max(current.lastReadSeq || 0, seq) };
     // A newer server status can race with the send response; counts come from the API.
     if ((current.latestSeq || 0) <= seq) { status.latestSeq = seq; status.unreadCount = 0; }
     S.read.set(channelID, status);
@@ -2209,7 +2209,7 @@ function saveUIPreference(name, collapsed) {
     if (!S.me) return;
     try {
         localStorage.setItem(uiStorageKey(name), collapsed ? "1" : "0");
-    } catch (_) {}
+    } catch (_) { }
 }
 
 function updateChannelInfoToggle(open) {
@@ -2242,9 +2242,9 @@ function setChannelSectionCollapsed(type, collapsed, persist = true) {
 
 function updateChannelSectionSummary(type, channels) {
     const unread = channels.reduce(
-            (total, channel) => total + (member(channel) ? S.unread.get(channel.id) || 0 : 0),
-            0,
-        ),
+        (total, channel) => total + (member(channel) ? S.unread.get(channel.id) || 0 : 0),
+        0,
+    ),
         badge = $(`${type}Unread`),
         section = $(`${type}Toggle`).closest(".channel-section");
     $(`${type}Count`).textContent = channels.length;
@@ -2387,7 +2387,7 @@ function openChannelInfo(then) {
         return;
     }
     S.channelInfoReturnFocus = true;
-    if (then) channelInfoPanel.addEventListener("shown.bs.offcanvas", () => then(), {once: true});
+    if (then) channelInfoPanel.addEventListener("shown.bs.offcanvas", () => then(), { once: true });
     bootstrap.Offcanvas.getOrCreateInstance(channelInfoPanel).show();
 }
 
@@ -2425,12 +2425,12 @@ channelInfoToggle.onclick = () => {
 $("headerMemberChip").onclick = () => openChannelInfo(() => {
     const search = $("memberSearch");
     revealInChannelInfo(search);
-    search.focus({preventScroll: true});
+    search.focus({ preventScroll: true });
 });
 $("headerPollChip").onclick = () => openChannelInfo(() => {
     const polls = $("activePolls");
     revealInChannelInfo(polls.closest(".right-section"), "start");
-    (polls.querySelector("button") || polls).focus({preventScroll: true});
+    (polls.querySelector("button") || polls).focus({ preventScroll: true });
 });
 $("channelInfoClose").onclick = () => {
     if (desktopChannelInfo.matches) {
@@ -2523,7 +2523,7 @@ function watchPresence(channelID) {
     if (count === 0) {
         S.presence.set(channelID, null);
         if (S.ws?.readyState === WebSocket.OPEN)
-            S.ws.send(JSON.stringify({type: "presence_watch", channelId: channelID}));
+            S.ws.send(JSON.stringify({ type: "presence_watch", channelId: channelID }));
     }
 }
 function unwatchPresence(channelID) {
@@ -2533,7 +2533,7 @@ function unwatchPresence(channelID) {
     S.presenceRefs.delete(channelID);
     S.presence.delete(channelID);
     if (S.ws?.readyState === WebSocket.OPEN)
-        S.ws.send(JSON.stringify({type: "presence_unwatch", channelId: channelID}));
+        S.ws.send(JSON.stringify({ type: "presence_unwatch", channelId: channelID }));
 }
 function updateMentionPresence(option) {
     const online = S.presence.get(option.dataset.presenceChannel);
@@ -2564,7 +2564,7 @@ function resendPresenceWatches() {
     for (const channelID of S.presenceRefs.keys()) {
         S.presence.set(channelID, null);
         if (S.ws?.readyState === WebSocket.OPEN)
-            S.ws.send(JSON.stringify({type: "presence_watch", channelId: channelID}));
+            S.ws.send(JSON.stringify({ type: "presence_watch", channelId: channelID }));
     }
 }
 // The member list watches presence only while it is on screen in a visible tab, and only
@@ -2656,7 +2656,7 @@ function renderMentionMenu(query = "") {
         };
         options.append(option);
     }
-    for (const {id, name} of channelMentionCandidates(S.channel, query)) {
+    for (const { id, name } of channelMentionCandidates(S.channel, query)) {
         const option = document.createElement("button");
         option.type = "button";
         option.className = "mention-option";
@@ -2953,10 +2953,10 @@ loadChannels = async function () {
     for (const channel of S.channels) {
         const status = readResult?.statuses?.[channel.id] ||
             S.read.get(channel.id) || {
-                lastReadSeq: 0,
-                latestSeq: 0,
-                unreadCount: 0,
-            };
+            lastReadSeq: 0,
+            latestSeq: 0,
+            unreadCount: 0,
+        };
         S.read.set(channel.id, status);
         S.unread.set(channel.id, member(channel) ? status.unreadCount : 0);
     }
@@ -2977,13 +2977,13 @@ loadChannels = async function () {
                 membershipLabel = inherited
                     ? "グループ経由で参加"
                     : direct
-                      ? "参加中"
-                      : "未参加",
+                        ? "参加中"
+                        : "未参加",
                 membershipIcon = inherited
                     ? "people-fill"
                     : direct
-                      ? "check-circle-fill"
-                      : "dash-circle";
+                        ? "check-circle-fill"
+                        : "dash-circle";
             button.className =
                 "channel" +
                 (S.channel?.id === c.id ? " active" : "") +
@@ -2991,8 +2991,8 @@ loadChannels = async function () {
                     ? inherited
                         ? " joined via-group"
                         : direct
-                          ? " joined"
-                          : " unjoined"
+                            ? " joined"
+                            : " unjoined"
                     : " joined");
             const count = member(c) ? S.unread.get(c.id) || 0 : 0;
             button.classList.toggle("has-unread", count > 0);
@@ -3073,8 +3073,8 @@ function finishInitialLoading(channelID, selectionToken, error = "") {
     $("input").placeholder = error
         ? "履歴を再読み込みしてください"
         : canPost
-          ? `${S.channel.name} にメッセージを送信`
-          : "投稿するにはチャンネルへ参加してください";
+            ? `${S.channel.name} にメッセージを送信`
+            : "投稿するにはチャンネルへ参加してください";
     render();
     if (!error) positionInitialMessages();
     if (!error && S.pending) {
@@ -3085,9 +3085,9 @@ function finishInitialLoading(channelID, selectionToken, error = "") {
 
 select = async function (id) {
     if (S.channel?.id !== id) resetMemberSearch();
-	stopTyping();
-	S.typers.clear();
-	renderTypingStatus();
+    stopTyping();
+    S.typers.clear();
+    renderTypingStatus();
     const selectionToken = ++S.selectionToken;
     clearMessageHighlight();
     S.channelActionBusy = true;
@@ -3109,9 +3109,9 @@ select = async function (id) {
     if (typeof threadChannelChanging === "function") threadChannelChanging(id);
     S.channel = selectedChannel;
     syncMemberPresence();
-	if (typeof window.pollChannelSelected === "function") window.pollChannelSelected();
+    if (typeof window.pollChannelSelected === "function") window.pollChannelSelected();
     if (typeof updateThreadControls === "function") updateThreadControls();
-	$("manageCurrentChannel").classList.toggle("hidden", !selectedChannel.capabilities?.manageMembers);
+    $("manageCurrentChannel").classList.toggle("hidden", !selectedChannel.capabilities?.manageMembers);
     S.channelActionBusy = false;
     renderChannelAction();
     beginInitialLoading(id, selectionToken);
@@ -3119,33 +3119,33 @@ select = async function (id) {
         const status = await api(
             `/api/channels/${encodeURIComponent(id)}/read`,
         );
-    if (selectionToken !== S.selectionToken) return;
-    S.read.set(id, status);
-    S.unread.set(id, status.unreadCount);
-    await loadChannels();
-    if (selectionToken !== S.selectionToken) return;
-    const c = S.channel;
-    $("title").innerHTML = (c.type === "private" ? icon("lock-fill") : "#") + " <span></span>";
-    $("title").querySelector("span").textContent = c.name;
-    $("desc").textContent = c.id;
-    $("info").textContent =
-        (c.type === "public" ? "公開" : "非公開") +
-        " / 作成者 " +
-        c.createdBy;
-    renderChannelMembers();
-    renderChannelAction(c);
-    const page = await api(
-        `/api/channels/${encodeURIComponent(id)}/messages?limit=100`,
-    );
-    if (selectionToken !== S.selectionToken || S.channel?.id !== id) return;
-    S.msgs = page.messages;
-    S.nextBefore = page.nextBefore;
-    S.loadingOlder = false;
-    S.historyError = "";
-    S.reactions.clear();
-    if (S.msgs.length) await syncReactions(id, S.msgs[0].seq - 1);
-    if (selectionToken !== S.selectionToken || S.channel?.id !== id) return;
-    finishInitialLoading(id, selectionToken);
+        if (selectionToken !== S.selectionToken) return;
+        S.read.set(id, status);
+        S.unread.set(id, status.unreadCount);
+        await loadChannels();
+        if (selectionToken !== S.selectionToken) return;
+        const c = S.channel;
+        $("title").innerHTML = (c.type === "private" ? icon("lock-fill") : "#") + " <span></span>";
+        $("title").querySelector("span").textContent = c.name;
+        $("desc").textContent = c.id;
+        $("info").textContent =
+            (c.type === "public" ? "公開" : "非公開") +
+            " / 作成者 " +
+            c.createdBy;
+        renderChannelMembers();
+        renderChannelAction(c);
+        const page = await api(
+            `/api/channels/${encodeURIComponent(id)}/messages?limit=100`,
+        );
+        if (selectionToken !== S.selectionToken || S.channel?.id !== id) return;
+        S.msgs = page.messages;
+        S.nextBefore = page.nextBefore;
+        S.loadingOlder = false;
+        S.historyError = "";
+        S.reactions.clear();
+        if (S.msgs.length) await syncReactions(id, S.msgs[0].seq - 1);
+        if (selectionToken !== S.selectionToken || S.channel?.id !== id) return;
+        finishInitialLoading(id, selectionToken);
     } catch (error) {
         finishInitialLoading(id, selectionToken, error.message);
     }
@@ -3310,8 +3310,8 @@ function chatEmptyState(channel) {
     detail.textContent = !channel
         ? "チャンネル一覧から、会話するチャンネルを選べます。"
         : member(channel)
-          ? "下の入力欄から、最初のメッセージを送信できます。"
-          : "画面上部の参加ボタンから、このチャンネルに参加できます。";
+            ? "下の入力欄から、最初のメッセージを送信できます。"
+            : "画面上部の参加ボタンから、このチャンネルに参加できます。";
     state.append(heading, detail);
     return state;
 }
@@ -3435,7 +3435,7 @@ render = function () {
         article.className =
             "message" + (continued ? " continued" : "") +
             (m.ai ? " from-ai" : "") +
-			(m.withdrawnAt ? " withdrawn" : "") +
+            (m.withdrawnAt ? " withdrawn" : "") +
             (m.userId === S.me.id ? " mine" : "") +
             (mentionsMe(m.text, m.ai) ? " mentioned" : "") +
             (messageIsHighlighted(S.channel?.id, m.seq)
@@ -3459,42 +3459,42 @@ render = function () {
                 minute: "2-digit",
             });
         article.querySelector(".seq").textContent = `seq ${m.seq}`;
-		article.querySelector(".text").append(renderMessageText(m));
-		if (!m.withdrawnAt && m.attachments && m.attachments.length) {
-			const atts = renderAttachments(m.attachments);
-			if (atts) article.querySelector(".text").append(atts);
-		}
-		if (m.pollRef && typeof window.pollRenderCard === "function") {
-			const pollHost = document.createElement("div");
-			pollHost.className = "poll-card-host";
-			article.querySelector(".text").append(pollHost);
-			window.pollRenderCard(pollHost,m.pollRef.id);
-		}
-		const actions = m.withdrawnAt ? document.createElement("div") : reactionBar(m.seq);
-		if (m.withdrawnAt) actions.className = "message-actions";
-		if (!m.withdrawnAt) {
-			actions.append(createMessageCopyButton(m));
-			if (typeof replyButton === "function") actions.append(replyButton(m));
-		}
-		if (m.withdrawnAt && typeof replyButton === "function" && T.summaries.get(`${S.channel.id}:${m.seq}`)?.replyCount) actions.append(replyButton(m));
-		const canManageMessage = m.userId === S.me.id || S.me.role === "admin" || (S.channel?.managers || []).includes(S.me.id) && member(S.channel);
-		const canWithdraw = !m.withdrawnAt && !m.pollRef && canManageMessage;
-		if (canWithdraw) {
-			const button = document.createElement("button");
-			button.type = "button"; button.className = "btn btn-sm message-withdraw-action"; button.textContent = "取り消す";
-			button.onclick = async () => {
-				if (!await confirmAction({title:"投稿の取り消し",message:"この投稿を取り消しますか？ 元の内容は保存されます。",confirmLabel:"取り消す",danger:true})) return;
-				button.disabled = true;
-				try { const updated = await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/withdraw`, {method:"POST"}); S.msgs = S.msgs.map(x => x.seq === m.seq ? updated : x); render(); }
-				catch (error) { button.disabled = false; note(error.message, true); }
-			};
-			actions.append(button);
-		}
-		if (m.withdrawnAt && m.withdrawnKind === "message" && canManageMessage) {
-			const button=document.createElement("button");button.type="button";button.className="btn btn-sm message-withdraw-action message-restore-action";button.textContent="取り消しを戻す";
-			button.onclick=async()=>{if(!await confirmAction({title:"取り消しを戻す",message:"取り消しを戻し、元のメッセージを再表示しますか？",confirmLabel:"元に戻す"}))return;button.disabled=true;try{const updated=await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/restore`,{method:"POST"});S.msgs=S.msgs.map(x=>x.seq===m.seq?updated:x);render()}catch(error){button.disabled=false;note(error.message,true)}};
-			actions.append(button);
-		}
+        article.querySelector(".text").append(renderMessageText(m));
+        if (!m.withdrawnAt && m.attachments && m.attachments.length) {
+            const atts = renderAttachments(m.attachments);
+            if (atts) article.querySelector(".text").append(atts);
+        }
+        if (m.pollRef && typeof window.pollRenderCard === "function") {
+            const pollHost = document.createElement("div");
+            pollHost.className = "poll-card-host";
+            article.querySelector(".text").append(pollHost);
+            window.pollRenderCard(pollHost, m.pollRef.id);
+        }
+        const actions = m.withdrawnAt ? document.createElement("div") : reactionBar(m.seq);
+        if (m.withdrawnAt) actions.className = "message-actions";
+        if (!m.withdrawnAt) {
+            actions.append(createMessageCopyButton(m));
+            if (typeof replyButton === "function") actions.append(replyButton(m));
+        }
+        if (m.withdrawnAt && typeof replyButton === "function" && T.summaries.get(`${S.channel.id}:${m.seq}`)?.replyCount) actions.append(replyButton(m));
+        const canManageMessage = m.userId === S.me.id || S.me.role === "admin" || (S.channel?.managers || []).includes(S.me.id) && member(S.channel);
+        const canWithdraw = !m.withdrawnAt && !m.pollRef && canManageMessage;
+        if (canWithdraw) {
+            const button = document.createElement("button");
+            button.type = "button"; button.className = "btn btn-sm message-withdraw-action"; button.textContent = "取り消す";
+            button.onclick = async () => {
+                if (!await confirmAction({ title: "投稿の取り消し", message: "この投稿を取り消しますか？ 元の内容は保存されます。", confirmLabel: "取り消す", danger: true })) return;
+                button.disabled = true;
+                try { const updated = await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/withdraw`, { method: "POST" }); S.msgs = S.msgs.map(x => x.seq === m.seq ? updated : x); render(); }
+                catch (error) { button.disabled = false; note(error.message, true); }
+            };
+            actions.append(button);
+        }
+        if (m.withdrawnAt && m.withdrawnKind === "message" && canManageMessage) {
+            const button = document.createElement("button"); button.type = "button"; button.className = "btn btn-sm message-withdraw-action message-restore-action"; button.textContent = "取り消しを戻す";
+            button.onclick = async () => { if (!await confirmAction({ title: "取り消しを戻す", message: "取り消しを戻し、元のメッセージを再表示しますか？", confirmLabel: "元に戻す" })) return; button.disabled = true; try { const updated = await api(`/api/channels/${encodeURIComponent(S.channel.id)}/messages/${m.seq}/restore`, { method: "POST" }); S.msgs = S.msgs.map(x => x.seq === m.seq ? updated : x); render() } catch (error) { button.disabled = false; note(error.message, true) } };
+            actions.append(button);
+        }
         article.children[0].append(actions);
         host.append(article);
     }
@@ -3713,13 +3713,13 @@ realtime = function () {
     S.ws = socket;
     socket.onopen = () => {
         if (S.ws === socket) {
-            socket.send(JSON.stringify({type: "online_count_watch"}));
+            socket.send(JSON.stringify({ type: "online_count_watch" }));
             resendPresenceWatches();
             setConnectionStatus("接続中", true);
             catchup();
-			document.dispatchEvent(new Event("poll-reconnect"));
+            document.dispatchEvent(new Event("poll-reconnect"));
             if (typeof syncThreads === "function") syncThreads();
-			updateOwnTyping();
+            updateOwnTyping();
             if (S.channel) {
                 const channelID = S.channel.id;
                 syncReactions(channelID, Math.max(0, (S.msgs[0]?.seq || 1) - 1))
@@ -3729,7 +3729,7 @@ realtime = function () {
                         if (thread?.channel !== channelID) return;
                         await syncThreadReactions(thread);
                         if (T.current === thread) for (const item of thread.messages) refreshThreadReaction(item.seq);
-                    }).catch(() => {});
+                    }).catch(() => { });
             }
         }
     };
@@ -3752,34 +3752,34 @@ realtime = function () {
             return;
         }
         if (message.type === "typing_start" || message.type === "typing_stop") {
-			handleTypingEvent(message);
-			return;
+            handleTypingEvent(message);
+            return;
         }
-		if (message.type === "presence_snapshot" || message.type === "presence_changed" ||
-			message.type === "presence_unavailable") {
-			handlePresence(message);
-			return;
-		}
-		if (message.type === "channels_changed") {
+        if (message.type === "presence_snapshot" || message.type === "presence_changed" ||
+            message.type === "presence_unavailable") {
+            handlePresence(message);
+            return;
+        }
+        if (message.type === "channels_changed") {
             closeMainMentionMenu();
             if (typeof closeThreadMention === "function") closeThreadMention();
-			// The server dropped every watch; with the pickers closed this re-watches the member list.
-			// A lost membership is answered with presence_unavailable and then unwatched by select().
-			resendPresenceWatches();
-			const selectedID = S.channel?.id, selectionToken = S.selectionToken;
-			await loadChannels();
-			// A channel picked while the list reloaded wins; re-selecting the old one would undo it.
+            // The server dropped every watch; with the pickers closed this re-watches the member list.
+            // A lost membership is answered with presence_unavailable and then unwatched by select().
+            resendPresenceWatches();
+            const selectedID = S.channel?.id, selectionToken = S.selectionToken;
+            await loadChannels();
+            // A channel picked while the list reloaded wins; re-selecting the old one would undo it.
 			if (selectionToken !== S.selectionToken) {
 				syncThreads();
 				return;
 			}
-			if (selectedID && S.channels.some((channel) => channel.id === selectedID))
-				await select(selectedID);
-			else if (selectedID) clearSelectedChannel();
+            if (selectedID && S.channels.some((channel) => channel.id === selectedID))
+                await select(selectedID);
+            else if (selectedID) clearSelectedChannel();
             syncThreads();
-			return;
-		}
-		if (message.type === "reaction_changed") {
+            return;
+        }
+        if (message.type === "reaction_changed") {
             invalidateReactionUsers(message.channelId, message.messageSeq);
             if (S.channel?.id === message.channelId) {
                 const views = await api(
@@ -3792,30 +3792,30 @@ realtime = function () {
             }
             return;
         }
-		if (message.type === "poll_changed") {
-			document.dispatchEvent(new CustomEvent("poll-changed",{detail:message}));
-			return;
-		}
-		if (message.type === "message_changed") {
-			loadMentions().catch(()=>{});
-			if (S.channel?.id === message.channelId) {
-				const page = await api(`/api/channels/${encodeURIComponent(message.channelId)}/messages?around=${message.seq}&limit=1`).catch(()=>null);
-				const changed = page?.messages?.find(m=>m.seq===message.seq);
-				if (changed) { S.msgs = S.msgs.map(m=>m.seq===changed.seq?changed:m); render(); }
-				if (T.current?.channel===message.channelId) {
-					const thread = T.current;
-					const query = thread.root===message.seq ? "" : `&around=${message.seq}`;
-					const page = await api(`${threadURL(thread)}/messages?limit=1${query}`).catch(()=>null);
-					if (page && T.current===thread) {
-						thread.parent=page.root;
-						const changedReply=page.messages?.find(m=>m.seq===message.seq);
-						if (changedReply) thread.messages=thread.messages.map(m=>m.seq===message.seq?changedReply:m);
-						renderThread(thread);
-					}
-				}
-			}
-			return;
-		}
+        if (message.type === "poll_changed") {
+            document.dispatchEvent(new CustomEvent("poll-changed", { detail: message }));
+            return;
+        }
+        if (message.type === "message_changed") {
+            loadMentions().catch(() => { });
+            if (S.channel?.id === message.channelId) {
+                const page = await api(`/api/channels/${encodeURIComponent(message.channelId)}/messages?around=${message.seq}&limit=1`).catch(() => null);
+                const changed = page?.messages?.find(m => m.seq === message.seq);
+                if (changed) { S.msgs = S.msgs.map(m => m.seq === changed.seq ? changed : m); render(); }
+                if (T.current?.channel === message.channelId) {
+                    const thread = T.current;
+                    const query = thread.root === message.seq ? "" : `&around=${message.seq}`;
+                    const page = await api(`${threadURL(thread)}/messages?limit=1${query}`).catch(() => null);
+                    if (page && T.current === thread) {
+                        thread.parent = page.root;
+                        const changedReply = page.messages?.find(m => m.seq === message.seq);
+                        if (changedReply) thread.messages = thread.messages.map(m => m.seq === message.seq ? changedReply : m);
+                        renderThread(thread);
+                    }
+                }
+            }
+            return;
+        }
         if (message.type === "thread_updated") {
             handleThreadEvent(message);
             return;
@@ -3850,16 +3850,16 @@ realtime = function () {
                     seq: posted.seq, mention: mentioned,
                     body: mentioned ? "あなた宛てのメンションがあります" : "新しい投稿があります",
                 });
-        } catch (_) {}
+        } catch (_) { }
     };
     socket.onclose = () => {
         if (S.ws === socket) {
             S.ws = null;
-			for (const channelID of S.presenceRefs.keys())
-				handlePresence({type: "presence_unavailable", channelId: channelID});
-			stopTyping(false);
-			S.typers.clear();
-			renderTypingStatus();
+            for (const channelID of S.presenceRefs.keys())
+                handlePresence({ type: "presence_unavailable", channelId: channelID });
+            stopTyping(false);
+            S.typers.clear();
+            renderTypingStatus();
             setConnectionStatus("再接続待ち");
             setTimeout(realtime, 2000);
         }
