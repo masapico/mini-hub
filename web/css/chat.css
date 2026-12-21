@@ -1322,6 +1322,10 @@
     height: 13px;
 }
 @media (hover: hover) {
+    .app .reaction-add { display: none; }
+    .app .message-actions:has(.reaction-chip, .reply-button.has-replies) :is(.reaction-quick-bar, .message-copy-action, .message-withdraw-action) {
+        order: 2;
+    }
     .app .message:not(:hover):not(:focus-within):not(:focus) .reaction-quick-bar,
     .app .message:not(:hover):not(:focus-within):not(:focus) .message-copy-action {
         opacity: 0;
